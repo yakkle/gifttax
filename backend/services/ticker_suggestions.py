@@ -11,10 +11,14 @@ _DOMESTIC_SUFFIXES = (".KS", ".KQ")
 _MAX_SUGGESTIONS = 10
 
 
+class InvalidSuggestionQueryError(ValueError):
+    pass
+
+
 def normalize_suggestion_query(query: str) -> str:
     stripped = query.strip()
     if not _TICKER_PREFIX.fullmatch(stripped):
-        raise ValueError("티커 검색어를 확인해 주세요.")
+        raise InvalidSuggestionQueryError("티커 검색어를 확인해 주세요.")
     return stripped.upper()
 
 

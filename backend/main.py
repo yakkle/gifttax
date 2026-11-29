@@ -21,9 +21,11 @@ from backend.middleware.usage import UsageMiddleware
 from backend.services.admin_sessions import AdminAuthError
 from backend.services.feedback import FeedbackError
 from backend.services.retention import maintain_storage
+from backend.services.ticker_search import TickerSearch
 from backend.services.usage import UsageError, UsageService
 from backend.settings import Settings
 from backend.storage.database import Database
+from backend.storage.ticker_cache import TickerSuggestionCache
 from backend.storage.usage import UsageRepository
 
 
@@ -36,8 +38,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.feedback_limiter = RateLimiter(per_client=5, total=60)
     app.state.usage_limiter = RateLimiter(per_client=30, total=300)
     app.state.usage_service = UsageService(UsageRepository(database))
+    cache_path = settings.database_path.with_name("ticker-cache.sqlite3")
+    if cache_path == settings.database_path:
+        cache_path = cache_path.with_name("ticker-suggestions-cache.sqlite3")
+    yahoo_limit = RateLimiter(per_client=60, total=60)
+    ticker_search = TickerSearch(
+        TickerSuggestionCache(cache_path), allow_fetch=lambda: yahoo_limit.allow("yahoo"),
+    )
+    app.state.ticker_search = ticker_search
+    app.state.ticker_search_limiter = RateLimiter(per_client=60, total=600)
     stop = asyncio.Event()
     ready = asyncio.Event()
+    cache_ready = asyncio.Event()
     maintenance = asyncio.create_task(
         maintain_storage(
             database,
@@ -46,12 +58,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             ready=ready,
         )
     )
+    cache_maintenance = asyncio.create_task(ticker_search.maintain(stop, cache_ready))
     try:
         await ready.wait()
+        await cache_ready.wait()
         yield
     finally:
         stop.set()
-        await maintenance
+        await asyncio.gather(maintenance, cache_maintenance, ticker_search.drain())
+        del app.state.ticker_search
+        del app.state.ticker_search_limiter
         del app.state.usage_service
         database.dispose()
 

@@ -93,6 +93,39 @@ mypy backend/
 `/admin`에 로그인하면 이용 통계와 비공개 의견을 조회할 수 있습니다.
 날짜·분류·만족도·처리 상태 필터, 상태 변경·삭제, 답변용 이메일 복사를 제공합니다.
 
+### 티커 자동완성 검색
+
+```bash
+curl 'http://localhost:8000/api/instruments/suggestions?q=ISF'
+```
+
+응답 예시:
+
+```json
+{
+  "query": "ISF",
+  "items": [
+    {"ticker": "ISF.L", "name": "iShares Core FTSE 100 UCITS ETF", "exchange": "London", "asset_type": "etf"}
+  ],
+  "stale": false,
+  "fresh_for_seconds": 86400
+}
+```
+
+검색어는 앞뒤 공백을 제거하고 대문자로 바꾼다. 티커 접두사와 일치하는 해외 주식·ETF를 Yahoo 검색 결과에서 최대 10개 골라 제공한다. 정확히 일치하는 티커는 첫 번째 후보로 표시한다. 종목명과 거래소 정보가 없는 경우 해당 필드는 `null`이다. 결과가 없으면 `200`과 빈 목록을, 잘못된 검색어에는 `422`를 반환한다. 요청 제한은 `429`, 조회 실패로 사용할 후보가 없는 경우는 `503`이다. 후보는 입력을 돕는 정보이며 선택한 티커의 유형과 통화는 종목 유형 조회로 확인한다.
+
+서버는 후기 DB와 같은 디렉터리의 별도 SQLite 파일(`ticker-cache.sqlite3`)을 사용한다. Docker에서는 `gifttax-data` 볼륨의 `/tmp/gifttax/ticker-cache.sqlite3`에 저장되어 컨테이너 재시작 후에도 남는다. 설정한 후기 DB 파일명이 `ticker-cache.sqlite3`이면 캐시는 `ticker-suggestions-cache.sqlite3`에 둔다. 캐시는 재생성할 수 있으며 후기 DB 백업 대상에 포함할 필요가 없다.
+
+| 캐시 및 호출 기준 | 정책 |
+| --- | --- |
+| 저장 단위 | 정규화한 접두사 전체, 키 최대 10,000개, 후보 JSON 키당 최대 4KiB, DB 파일 본체 증가 한도 64MiB |
+| 정상 응답 | 후보가 있으면 24시간, 빈 목록이면 5분. `fresh_for_seconds`는 남은 유효 시간 |
+| 갱신 실패 | 마지막 성공 후 7일 미만인 후보는 `stale: true`와 `fresh_for_seconds: 0`으로 반환. 실패한 키의 외부 재시도는 60초 후 허용 |
+| 삭제 | 기동 시와 매시간 보존 기한이 지난 데이터 정리. 1만 키에 도달하면 기한이 지난 행부터, 그다음 가장 오래된 조회 결과부터 제거 |
+| 호출 예산 | 프로세스당 API는 클라이언트별 분당 60회와 전체 분당 600회. Yahoo는 분당 60회, 동시 4회, 요청당 최대 3초. 동일 접두사의 진행 중 조회는 공유 |
+
+SQLite 읽기 또는 쓰기 장애 시에도 Yahoo 조회가 가능하면 후보를 제공한다. 운영 시 `backend.services.ticker_search` 로거의 INFO 레벨을 활성화하면 매시간 캐시 파일 크기, 캐시 적중, 외부 호출 및 실패 집계를 로그에서 확인할 수 있다.
+
 ### 종목 유형 조회
 
 ```bash

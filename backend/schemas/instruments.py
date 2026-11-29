@@ -36,6 +36,13 @@ class InstrumentSuggestion(BaseModel):
     asset_type: AssetType
 
 
+class InstrumentSuggestions(BaseModel):
+    query: str
+    items: list[InstrumentSuggestion]
+    stale: bool
+    fresh_for_seconds: int = Field(ge=0)
+
+
 class InstrumentPriceHistory(BaseModel):
     metadata: InstrumentMetadata
     prices: list[StockPrice]
