@@ -7,9 +7,11 @@ function element(value = "") {
     const events = new Map();
     return {
         value, hidden: false, disabled: false, required: false, textContent: "", innerHTML: "",
-        addEventListener(type, fn) { events.set(type, fn); },
-        fire(type) { events.get(type)?.(); },
+        addEventListener(type, fn) { events.set(type, [...(events.get(type) || []), fn]); },
+        fire(type) { for (const fn of events.get(type) || []) fn({}); },
         setAttribute(name, value) { this[name] = value; },
+        removeAttribute(name) { delete this[name]; },
+        replaceChildren() {},
         focus() { this.focused = true; },
         classList: { remove() {}, add() {} },
     };
@@ -237,7 +239,10 @@ function page(t, tickers = ["QQQ"]) {
     ids["gift-date"].value = "2025-11-10";
     const rows = tickers.map((ticker) => {
         const fields = { ticker: element(ticker), qty: element("10"), currency: element("USD"), asset_type: element() };
-        const info = { ".manual-selection": element(), ".instrument-status": element(), ".instrument-retry": element() };
+        const info = {
+            ".manual-selection": element(), ".instrument-status": element(),
+            ".instrument-retry": element(), ".ticker-suggestions": element(),
+        };
         return { fields, querySelector(selector) { return selector.startsWith("[name=") ? fields[selector.match(/"(\w+)"/)[1]] : info[selector]; } };
     });
     const doc = { getElementById: (id) => ids[id], querySelectorAll: () => rows };
@@ -334,13 +339,14 @@ test("서버의 종목별 오류에 티커를 포함해 안내한다", async (t)
     await assert.rejects(calculateGift(p.formData), /QQQ: 종가 데이터/);
 });
 
-test("브라우저의 동일 전역 범위에서 두 스크립트를 순서대로 로드할 수 있다", () => {
+test("브라우저의 동일 전역 범위에서 입력 스크립트를 순서대로 로드할 수 있다", () => {
     const vm = require("node:vm");
     const fs = require("node:fs");
     const path = require("node:path");
     const context = vm.createContext({});
-    for (const name of ["instruments.js", "app.js"]) {
+    for (const name of ["instruments.js", "ticker-suggestions.js", "app.js"]) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, "..", name), "utf8"), context);
     }
     assert.equal(typeof context.GiftInstruments.createInstrumentController, "function");
+    assert.equal(typeof context.GiftTickerSuggestions.createTickerSuggestionController, "function");
 });

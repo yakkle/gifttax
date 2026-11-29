@@ -1,6 +1,10 @@
 const { createInstrumentController } = typeof module !== "undefined" && module.exports
     ? require("./instruments.js") : globalThis.GiftInstruments;
+const { createTickerSuggestionClient, createTickerSuggestionController } =
+    typeof module !== "undefined" && module.exports
+        ? require("./ticker-suggestions.js") : globalThis.GiftTickerSuggestions;
 const instrumentRows = new WeakMap();
+const searchTickers = createTickerSuggestionClient();
 let instrumentRowId = 0;
 
 const API_BASE = "";
@@ -75,9 +79,12 @@ function updateGiftDateHelp() {
 }
 
 function initStockRow(row) {
+    const id = ++instrumentRowId;
     const status = row.querySelector(".instrument-status");
-    status.id = `instrument-status-${++instrumentRowId}`;
+    status.id = `instrument-status-${id}`;
     const ticker = row.querySelector('[name="ticker"]');
+    const list = row.querySelector(".ticker-suggestions");
+    list.id = `ticker-suggestions-${id}`;
     ticker.setAttribute("aria-describedby", status.id);
     row.querySelector('[name="currency"]').setAttribute("aria-describedby", status.id);
     const controller = createInstrumentController({
@@ -86,9 +93,20 @@ function initStockRow(row) {
         manualGroup: row.querySelector(".manual-selection"), status,
         retry: row.querySelector(".instrument-retry"), onChange: updateGiftDateHelp,
     });
-    instrumentRows.set(row, controller);
+    const suggestions = createTickerSuggestionController({
+        tickerInput: ticker, qtyInput: row.querySelector('[name="qty"]'), list,
+        search: searchTickers, onSelect: () => { void controller.lookup(); },
+    });
+    const rowController = {
+        ...controller,
+        destroy() {
+            suggestions.destroy();
+            controller.destroy();
+        },
+    };
+    instrumentRows.set(row, rowController);
     updateGiftDateHelp();
-    return controller;
+    return rowController;
 }
 
 function addStock() {

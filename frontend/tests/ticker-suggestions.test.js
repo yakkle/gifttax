@@ -1,0 +1,225 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { setTimeout: tick } = require("node:timers/promises");
+const { createTickerSuggestionClient, createTickerSuggestionController } = require("../ticker-suggestions.js");
+
+const suggestion = (ticker, fields = {}) => ({ ticker, name: ticker, asset_type: "stock", ...fields });
+
+class Element extends EventTarget {
+    constructor(doc) {
+        super();
+        this.ownerDocument = doc;
+        this.children = [];
+        this.attributes = new Map();
+        this.value = "";
+    }
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    getAttribute(name) { return this.attributes.get(name); }
+    removeAttribute(name) { this.attributes.delete(name); }
+    replaceChildren(...children) { this.children = children; }
+    append(...children) { this.children.push(...children); }
+    scrollIntoView() { this.scrolled = true; }
+    fire(type, fields = {}) {
+        const event = Object.assign(new Event(type, { cancelable: true }), fields);
+        this.dispatchEvent(event);
+        return event;
+    }
+    focus() {
+        if (this.ownerDocument.activeElement === this) return;
+        this.ownerDocument.activeElement?.fire("blur");
+        this.ownerDocument.activeElement = this;
+        this.fire("focus");
+    }
+}
+
+function controls(t, search) {
+    const doc = { createElement: () => new Element(doc) };
+    const tickerInput = doc.createElement();
+    const qtyInput = doc.createElement();
+    const list = doc.createElement();
+    list.id = "ticker-results-1";
+    list.hidden = true;
+    const confirmed = [];
+    const controller = createTickerSuggestionController({
+        tickerInput, qtyInput, list, search, debounceMs: 0,
+        onSelect: () => confirmed.push(tickerInput.value),
+    });
+    t.after(() => controller.destroy());
+    return {
+        doc, tickerInput, qtyInput, list, confirmed, controller,
+        type(value, fields) {
+            tickerInput.focus();
+            tickerInput.value = value;
+            tickerInput.fire("input", fields);
+        },
+        key: (key, fields) => tickerInput.fire("keydown", { key, ...fields }),
+    };
+}
+
+test("정확히 일치하는 첫 후보가 기본 선택이며 방향키와 Tab으로 확정 후 수량에 포커스한다", async (t) => {
+    const c = controls(t, async (query) => {
+        assert.equal(query, "A");
+        return [suggestion("A"), suggestion("AAPL")];
+    });
+    c.type(" a ");
+    await tick();
+    assert.equal(c.tickerInput.getAttribute("aria-controls"), c.list.id);
+    assert.equal(c.tickerInput.getAttribute("aria-expanded"), "true");
+    assert.equal(c.tickerInput.getAttribute("aria-activedescendant"), c.list.children[0].id);
+    assert.equal(c.list.children[0].getAttribute("aria-selected"), "true");
+    assert.equal(c.key("Tab", { shiftKey: true }).defaultPrevented, false);
+    c.key("ArrowDown");
+    assert.equal(c.list.children[0].getAttribute("aria-selected"), "false");
+    assert.equal(c.list.children[1].getAttribute("aria-selected"), "true");
+    assert.equal(c.list.children[1].scrolled, true);
+    assert.equal(c.key("Tab").defaultPrevented, true);
+    assert.equal(c.tickerInput.value, "AAPL");
+    assert.equal(c.doc.activeElement, c.qtyInput);
+    assert.equal(c.list.hidden, true);
+    assert.equal(c.tickerInput.getAttribute("aria-activedescendant"), undefined);
+    assert.deepEqual(c.confirmed, ["AAPL"]);
+});
+
+test("Enter는 열린 목록에서만 제출을 막으며 Esc는 후보를 선택하지 않고 닫는다", async (t) => {
+    const c = controls(t, async () => [suggestion("A")]);
+    c.type("a");
+    await tick();
+    assert.equal(c.key("Enter").defaultPrevented, true);
+    assert.equal(c.doc.activeElement, c.tickerInput);
+    assert.deepEqual(c.confirmed, ["A"]);
+    assert.equal(c.key("Enter").defaultPrevented, false);
+    c.type("a");
+    await tick();
+    c.key("Escape");
+    assert.equal(c.list.hidden, true);
+    assert.equal(c.key("Tab").defaultPrevented, false);
+    assert.deepEqual(c.confirmed, ["A"]);
+});
+
+test("이전 접두사의 응답은 입력 변경, 포커스 이탈, 행 삭제 후 목록을 열지 못한다", async (t) => {
+    const requests = new Map();
+    const search = (query, signal) => new Promise((resolve) => requests.set(query, { resolve, signal }));
+    const c = controls(t, search);
+    c.type("A");
+    await tick();
+    c.type("AA");
+    await tick();
+    c.type("AAP");
+    await tick();
+    assert.equal(requests.get("A").signal.aborted, true);
+    assert.equal(requests.get("AA").signal.aborted, true);
+    requests.get("AAP").resolve([suggestion("AAP"), suggestion("AAPL")]);
+    requests.get("A").resolve([suggestion("A")]);
+    requests.get("AA").resolve([suggestion("AA")]);
+    await tick();
+    assert.deepEqual(c.list.children.map((option) => option.children[0].textContent), ["AAP", "AAPL"]);
+    c.type("AAPL");
+    await tick();
+    c.qtyInput.focus();
+    assert.equal(requests.get("AAPL").signal.aborted, true);
+    requests.get("AAPL").resolve([suggestion("AAPL")]);
+    await tick();
+    assert.equal(c.list.hidden, true);
+    c.type("ISF");
+    await tick();
+    c.controller.destroy();
+    requests.get("ISF").resolve([suggestion("ISF.L")]);
+    c.type("QQQ");
+    await tick();
+    assert.equal(requests.get("ISF").signal.aborted, true);
+    assert.equal(requests.has("QQQ"), false);
+    assert.equal(c.list.hidden, true);
+});
+
+test("IME 조합 중 검색과 확정을 건너뛰고 오류 시 직접 입력을 유지한다", async (t) => {
+    const calls = [];
+    const c = controls(t, async (query) => {
+        calls.push(query);
+        throw new Error("offline");
+    });
+    c.tickerInput.focus();
+    c.tickerInput.fire("compositionstart");
+    c.type("a", { isComposing: true });
+    await tick();
+    assert.equal(c.key("Enter", { isComposing: true }).defaultPrevented, false);
+    assert.deepEqual(calls, []);
+    c.tickerInput.fire("compositionend");
+    await tick();
+    assert.deepEqual(calls, ["A"]);
+    assert.equal(c.list.hidden, true);
+    assert.equal(c.key("Tab").defaultPrevented, false);
+    assert.equal(c.tickerInput.value, "a");
+});
+
+test("포인터가 티커 입력의 포커스를 유지하고 서버 문자열은 텍스트로 표시한다", async (t) => {
+    const name = '<img src=x onerror="alert(1)">';
+    const c = controls(t, async () => [suggestion("ISF.L", { name, exchange: "London", asset_type: "etf" })]);
+    c.type("ISF");
+    await tick();
+    const [option] = c.list.children;
+    assert.equal(option.children[1].textContent, "ETF · London");
+    assert.equal(option.children[2].textContent, name);
+    assert.deepEqual(option.children[2].children, []);
+    assert.equal(option.fire("pointerdown", { button: 0, pointerType: "touch" }).defaultPrevented, true);
+    option.fire("click");
+    assert.deepEqual(c.confirmed, ["ISF.L"]);
+    assert.equal(c.doc.activeElement, c.tickerInput);
+    assert.equal(c.list.hidden, true);
+});
+
+test("정상 후보를 페이지 내에서 공유하며 5분과 서버 유효 시간 중 짧은 쪽을 적용한다", async () => {
+    const calls = [];
+    let time = 0;
+    const search = createTickerSuggestionClient({
+        now: () => time,
+        fetchImpl: async (url, options) => {
+            const query = new URL(url, "https://example.test").searchParams.get("q");
+            calls.push(query);
+            assert.equal(options.cache, "no-store");
+            return {
+                ok: true,
+                json: async () => ({
+                    query, items: [suggestion(query)], stale: false, fresh_for_seconds: query === "ISF." ? 2 : 86400,
+                }),
+            };
+        },
+    });
+    const signal = new AbortController().signal;
+    await search("ISF.", signal);
+    await search("A=", signal);
+    time = 1_999;
+    await search("ISF.", signal);
+    time = 2_000;
+    await search("ISF.", signal);
+    time = 299_999;
+    await search("A=", signal);
+    time = 300_000;
+    await search("A=", signal);
+    assert.deepEqual(calls, ["ISF.", "A=", "ISF.", "A="]);
+});
+
+test("페이지 캐시는 100개를 넘으면 오래 쓰지 않은 키를 제거하고 오래된 서버 대체 응답은 저장하지 않는다", async () => {
+    const calls = [];
+    const search = createTickerSuggestionClient({
+        now: () => 0,
+        fetchImpl: async (url) => {
+            const query = url.split("=")[1];
+            calls.push(query);
+            return {
+                ok: true,
+                json: async () => ({
+                    query, items: [suggestion(query)], stale: query === "OLD", fresh_for_seconds: 300,
+                }),
+            };
+        },
+    });
+    const signal = new AbortController().signal;
+    for (let i = 0; i < 100; i++) await search(`A${i}`, signal);
+    await search("A0", signal);
+    await search("A100", signal);
+    await search("A0", signal);
+    await search("A1", signal);
+    await search("OLD", signal);
+    await search("OLD", signal);
+    assert.deepEqual(calls.slice(100), ["A100", "A1", "OLD", "OLD"]);
+});
