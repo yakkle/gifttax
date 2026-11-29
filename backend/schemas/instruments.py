@@ -29,6 +29,13 @@ class InstrumentDetection(InstrumentMetadata):
     message: str | None = None
 
 
+class InstrumentSuggestion(BaseModel):
+    ticker: str
+    name: str | None = None
+    exchange: str | None = None
+    asset_type: AssetType
+
+
 class InstrumentPriceHistory(BaseModel):
     metadata: InstrumentMetadata
     prices: list[StockPrice]
