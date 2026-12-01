@@ -2,6 +2,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal
+from unicodedata import combining, normalize
 
 from backend.schemas import AssetType
 
@@ -31,6 +32,21 @@ def us_symbol(symbol: str) -> str:
 
 def japanese_symbol(symbol: str) -> str | None:
     return symbol[:4] + ".T" if re.fullmatch(r"[0-9A-Z]{4}0", symbol) else None
+
+
+def search_words(value: str) -> list[str]:
+    folded = "".join(char for char in normalize("NFKD", value).casefold() if not combining(char))
+    compatible = normalize("NFC", folded)
+    return re.findall(r"[^\W_]+", compatible)
+
+
+def search_key(value: str) -> str:
+    return "".join(search_words(value))
+
+
+def title_terms(value: str) -> set[str]:
+    words = search_words(value)
+    return {"".join(words[index:]) for index in range(len(words))}
 
 
 @dataclass(frozen=True)

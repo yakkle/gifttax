@@ -44,6 +44,7 @@ class CatalogListing(CatalogBase):
     __table_args__ = (
         CheckConstraint("asset_type IN ('stock', 'etf')"),
         Index("catalog_listings_symbol", "market", "exchange", "symbol", "issuer_id"),
+        Index("catalog_listings_ticker_search", "symbol", "listing_id"),
         {"sqlite_strict": True},
     )
 
@@ -75,6 +76,7 @@ class CatalogAlias(CatalogBase):
     __tablename__ = "catalog_aliases"
     __table_args__ = (
         Index("catalog_aliases_source", "source", "market", "exchange"),
+        Index("catalog_aliases_name_search", "name_key"),
         {"sqlite_strict": True},
     )
 
@@ -86,6 +88,20 @@ class CatalogAlias(CatalogBase):
     name: Mapped[str] = mapped_column(Text, primary_key=True)
     preferred: Mapped[int] = mapped_column(Integer)
     source_url: Mapped[str | None] = mapped_column(Text)
+    name_key: Mapped[str] = mapped_column(Text, server_default=text("''"))
+
+
+class CatalogTitleTerm(CatalogBase):
+    __tablename__ = "catalog_title_terms"
+    __table_args__ = (
+        Index("catalog_title_terms_listing", "listing_id"),
+        {"sqlite_strict": True},
+    )
+
+    term: Mapped[str] = mapped_column(Text, primary_key=True)
+    listing_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("catalog_listings.listing_id", ondelete="CASCADE"), primary_key=True,
+    )
 
 
 class Feedback(Base):

@@ -6,11 +6,13 @@ function createInstrumentController({ tickerInput, currencyInput, assetInput, ma
     let pending = null;
     let abort = null;
     let destroyed = false;
+    let catalogSelection = null;
     const normalizedTicker = () => tickerInput.value.trim().toUpperCase();
     const supportedCurrencies = ["USD", "EUR", "JPY", "GBP"];
 
     function effectiveType() {
         if (state.phase === "detected") return state.info.asset_type;
+        if (state.phase === "catalog_history") return state.info.asset_type;
         if (state.phase === "needs_selection") return assetInput.value || null;
         return null;
     }
@@ -24,6 +26,7 @@ function createInstrumentController({ tickerInput, currencyInput, assetInput, ma
             empty: "티커 또는 종목명을 입력해 주세요.",
             idle: "입력을 마치면 종목을 확인합니다.",
             name: "검색 후보에서 종목을 선택하거나 티커를 직접 입력해 주세요.",
+            catalog_history: state.message,
             loading: "종목 정보를 확인하고 있습니다…",
             detected: `자동 판별: ${effectiveType() === "etf" ? "ETF" : "주식"}`,
             needs_selection: state.message || "유형을 확인할 수 없습니다. 주식 또는 ETF를 선택해 주세요.",
@@ -43,7 +46,7 @@ function createInstrumentController({ tickerInput, currencyInput, assetInput, ma
             }
         }
         status.textContent = text;
-        const warning = ["invalid", "unsupported", "needs_selection"].includes(state.phase)
+        const warning = ["invalid", "unsupported", "needs_selection", "catalog_history"].includes(state.phase)
             || (state.info?.currency && state.info.currency !== currencyInput.value);
         status.className = `instrument-status${warning ? " warning" : ""}`;
         onChange();
@@ -53,6 +56,7 @@ function createInstrumentController({ tickerInput, currencyInput, assetInput, ma
         version += 1;
         abort?.abort();
         pending = null;
+        catalogSelection = null;
         assetInput.value = "";
         const ticker = normalizedTicker();
         const isName = /[가-힣\s&,()+']/u.test(ticker.normalize("NFC"));
@@ -61,10 +65,28 @@ function createInstrumentController({ tickerInput, currencyInput, assetInput, ma
         render();
     }
 
+    function selectCandidate(item) {
+        edit();
+        if (item.listing_id) {
+            catalogSelection = item;
+            const delisted = item.listing_status === "delisted";
+            if (delisted || item.listing_status === "checking" || item.history_unverified) {
+                state = {
+                    ticker: normalizedTicker(), phase: "catalog_history", info: item,
+                    message: delisted ? "상장폐지 종목의 계산에는 과거 시세 검증이 필요합니다."
+                        : "선택한 종목의 상장 이력 확인이 필요합니다.",
+                };
+                render();
+                return;
+            }
+        }
+        void lookup();
+    }
+
     function lookup(force = false) {
         if (destroyed) return Promise.resolve(state);
         if (normalizedTicker() !== state.ticker) edit();
-        if (!state.ticker || state.phase === "name") return Promise.resolve(state);
+        if (!state.ticker || ["name", "catalog_history"].includes(state.phase)) return Promise.resolve(state);
         if (pending) return pending;
         if (!force && state.phase !== "idle") return Promise.resolve(state);
         const requestVersion = ++version;
@@ -122,6 +144,7 @@ function createInstrumentController({ tickerInput, currencyInput, assetInput, ma
             fail("종목 입력을 확인한 뒤 다시 계산해 주세요.");
         }
         if (state.phase === "name") fail("검색 후보에서 종목을 선택해 주세요.");
+        if (state.phase === "catalog_history") return state.info.asset_type;
         if (state.phase === "invalid") fail(state.message || "종목 코드를 확인해 주세요.");
         if (state.phase === "unsupported") fail("해외 상장 주식과 ETF만 지원합니다.");
         if (state.info?.currency && !supportedCurrencies.includes(state.info.currency)) {
@@ -144,7 +167,8 @@ function createInstrumentController({ tickerInput, currencyInput, assetInput, ma
     retry.addEventListener("click", () => { void lookup(true); });
     edit();
     return {
-        lookup, selection, effectiveType,
+        lookup, selection, effectiveType, selectCandidate,
+        getListingId: () => catalogSelection?.ticker === normalizedTicker() ? catalogSelection.listing_id : null,
         getState: () => state,
         destroy() { destroyed = true; version += 1; abort?.abort(); },
     };

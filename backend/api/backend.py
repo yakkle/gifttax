@@ -1,10 +1,11 @@
+import asyncio
 import io
 import os
 import uuid
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
@@ -13,6 +14,7 @@ from backend.pdf.generator import exchange_rate_pdf as pdf_generator
 from backend.pdf.generator import gift_calculation_pdf as gift_pdf_generator
 from backend.schemas import GiftCalculationInput, GiftCalculationResult
 from backend.services import calculator
+from backend.services.catalog_search import validate_catalog_selections
 from backend.services.instruments import InstrumentError
 
 r = backend_router = APIRouter(prefix="/api")
@@ -40,9 +42,12 @@ def _delete_pdf(file_id: str) -> None:
 
 
 @r.post("/calculate")
-async def calculate_gift(input_data: GiftCalculationInput) -> GiftCalculationResult:
+async def calculate_gift(input_data: GiftCalculationInput, request: Request) -> GiftCalculationResult:
     # 프론트엔드에서 이전 계산의 file_id를 전달하면 해당 파일을 먼저 정리한다
     try:
+        input_data = await asyncio.to_thread(
+            validate_catalog_selections, getattr(request.app.state, "catalog_search", None), input_data,
+        )
         result = calculator.calculate_total_gift(input_data)
 
         # 계산 증빙 PDF 생성

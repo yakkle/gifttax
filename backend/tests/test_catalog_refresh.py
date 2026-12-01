@@ -73,11 +73,12 @@ def test_catalog_and_feedback_have_separate_alembic_histories(database, tmp_path
     tables = {
         "catalog_snapshots", "catalog_source_records", "catalog_listings", "catalog_evidence_checks",
         "catalog_aliases",
+        "catalog_title_terms",
     }
     for path in (database.path, tmp_path / "instrument-catalog.sqlite3"):
         with closing(sqlite3.connect(path)) as connection:
             assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
-                "0003_catalog_aliases",
+                "0004_catalog_search",
             )
             assert {
                 name

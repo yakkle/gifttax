@@ -23,11 +23,13 @@ from backend.services.admin_sessions import AdminAuthError
 from backend.services.catalog_alias_refresh import maintain_catalog_aliases
 from backend.services.catalog_evidence import maintain_catalog_evidence
 from backend.services.catalog_refresh import maintain_catalog
+from backend.services.catalog_search import CatalogSearch
 from backend.services.feedback import FeedbackError
 from backend.services.retention import maintain_storage
 from backend.services.ticker_search import TickerSearch
 from backend.services.usage import UsageError, UsageService
 from backend.settings import Settings
+from backend.storage.catalog_search import CatalogSearchRepository
 from backend.storage.database import Database
 from backend.storage.instrument_catalog import CatalogDatabase
 from backend.storage.ticker_cache import TickerSuggestionCache
@@ -67,12 +69,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     cache_maintenance = asyncio.create_task(ticker_search.maintain(stop, cache_ready))
     catalog_database = CatalogDatabase(settings.catalog_database_path)
+    app.state.catalog_search = None
     catalog_tasks = []
     if settings.catalog_contact:
         storage_paths = {settings.database_path.resolve(), cache_path.resolve()}
         if {catalog_database.path.resolve(), catalog_database.backup_path.resolve()} & storage_paths:
             logger.error("The catalog database and backup must be separate from existing stores")
         else:
+            app.state.catalog_search = CatalogSearch(CatalogSearchRepository(catalog_database))
             catalog_tasks = [
                 asyncio.create_task(maintain(catalog_database, stop, contact=settings.catalog_contact))
                 for maintain in (maintain_catalog, maintain_catalog_evidence, maintain_catalog_aliases)
@@ -85,6 +89,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stop.set()
         await asyncio.gather(maintenance, cache_maintenance, *catalog_tasks, ticker_search.drain())
         catalog_database.dispose()
+        del app.state.catalog_search
         del app.state.ticker_search
         del app.state.ticker_search_limiter
         del app.state.usage_service

@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from datetime import date
 from hashlib import sha256
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, insert, or_, select
 from sqlalchemy.orm import Session
 
 from backend.schemas.catalog import (
@@ -13,10 +13,16 @@ from backend.schemas.catalog import (
     SourceInventory,
     exchange_code,
     japanese_symbol,
+    title_terms,
     us_symbol,
 )
 from backend.storage.database import SQLiteDatabase
-from backend.storage.models import CatalogEvidenceCheck, CatalogListing, CatalogSourceRecord
+from backend.storage.models import (
+    CatalogEvidenceCheck,
+    CatalogListing,
+    CatalogSourceRecord,
+    CatalogTitleTerm,
+)
 
 
 class ListingRepository:
@@ -79,6 +85,7 @@ class ListingRepository:
         if row and row.delisted_on and opening and opening >= row.delisted_on and not filed:
             keys += (opening,)
             row = None
+        replace_terms = row is None
         if row is None:
             if item.withdrawn:
                 return
@@ -91,11 +98,20 @@ class ListingRepository:
             session.add(row)
         row.first_seen_on = min(row.first_seen_on, seen)
         if seen >= row.last_seen_on and (row.delisted_on is None or seen < row.delisted_on):
+            replace_terms |= row.name != item.name
             row.last_seen_on = seen
             row.name = item.name
             row.source_url = item.source_url
         if opening and (row.listed_on is None or opening < row.listed_on):
             row.listed_on = opening
+        if replace_terms:
+            session.flush()
+            session.execute(delete(CatalogTitleTerm).where(CatalogTitleTerm.listing_id == row.listing_id))
+            terms = title_terms(row.name)
+            if terms:
+                session.execute(insert(CatalogTitleTerm), [
+                    {"listing_id": row.listing_id, "term": term} for term in sorted(terms)
+                ])
         if filed and (row.delisting_filed_on is None or filed >= row.delisting_filed_on):
             if closed is None and not item.withdrawn:
                 return

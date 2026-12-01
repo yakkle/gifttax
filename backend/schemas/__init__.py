@@ -16,6 +16,7 @@ class StockInput(BaseModel):
     qty: int = Field(..., gt=0, description="Number of shares")
     currency: CurrencyCode = Field(default="USD", description="Currency code")
     asset_type: RequestedAssetType = "auto"
+    listing_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
     @field_validator("currency", mode="before")
     @classmethod

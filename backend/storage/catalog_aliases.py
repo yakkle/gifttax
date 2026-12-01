@@ -3,7 +3,7 @@ from datetime import date
 
 from sqlalchemy import delete, insert
 
-from backend.schemas.catalog import CatalogAliasEvidence
+from backend.schemas.catalog import CatalogAliasEvidence, search_key
 from backend.storage.database import SQLiteDatabase
 from backend.storage.models import CatalogAlias, CatalogEvidenceCheck
 
@@ -30,7 +30,8 @@ def replace_alias_batch(
                 raise ValueError("Wikidata did not return a valid exchange alias batch")
         session.execute(remove)
         session.execute(insert(CatalogAlias), [
-            {**asdict(item), "source": source, "preferred": int(item.preferred)} for item in items
+            {**asdict(item), "source": source, "preferred": int(item.preferred), "name_key": search_key(item.name)}
+            for item in items
         ])
         session.merge(CatalogEvidenceCheck(key=key, checked_on=due))
     return True

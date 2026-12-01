@@ -60,6 +60,25 @@ test("선택 전 한글 종목명은 시세 조회를 보내지 않고 확정한
     assert.deepEqual(calls, ["/api/instruments/INT"]);
 });
 
+test("상장폐지 후보는 시세 조회 없이 선택 ID를 보존하며 입력 편집으로 초기화된다", async () => {
+    let fetchCount = 0;
+    const c = controls(async () => {
+        fetchCount += 1;
+        return response(detection("NET", "stock"));
+    }, "NET");
+    c.controller.selectCandidate({
+        ticker: "NET", asset_type: "stock", listing_id: "historical", listing_status: "delisted",
+    });
+    assert.equal(c.controller.getListingId(), "historical");
+    assert.equal(await c.controller.selection(), "stock");
+    assert.equal(fetchCount, 0);
+    assert.match(c.status.textContent, /과거 시세 검증/);
+    c.tickerInput.fire("input");
+    assert.equal(c.controller.getListingId(), null);
+    assert.equal(await c.controller.selection(), "auto");
+    assert.equal(fetchCount, 1);
+});
+
 test("누락된 유형과 조회 실패에만 수동 선택을 허용한다", async () => {
     for (const fetch of [async () => response({ ticker: "QQQ", detection_status: "needs_selection", currency: "USD" }),
         async () => { throw new Error("offline"); }, async () => response(null, 503)]) {

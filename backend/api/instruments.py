@@ -1,11 +1,18 @@
 """티커 검색과 종목 유형 조회 API."""
 
-from typing import Annotated
+import asyncio
+from datetime import date
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from backend.middleware.rate_limit import RateLimiter
-from backend.schemas.instruments import InstrumentDetection, InstrumentSuggestions
+from backend.schemas.instruments import (
+    CatalogInstrumentSuggestions,
+    InstrumentDetection,
+    InstrumentSuggestions,
+)
+from backend.services.catalog_search import CatalogSearch
 from backend.services.instruments import InstrumentError, lookup_instrument
 from backend.services.ticker_search import TickerSearch
 from backend.services.ticker_suggestions import InvalidSuggestionQueryError
@@ -22,9 +29,14 @@ def _suggestions_unavailable() -> HTTPException:
     )
 
 
-@instruments_router.get("/suggestions", response_model=InstrumentSuggestions)
+@instruments_router.get(
+    "/suggestions", response_model=CatalogInstrumentSuggestions | InstrumentSuggestions,
+)
 async def get_suggestions(
     q: Annotated[str, Query(max_length=128)], request: Request, response: Response,
+    gift_date: date | None = None,
+    page: Annotated[int, Query(ge=1, le=1000)] = 1,
+    source: Literal["yahoo"] | None = None,
 ) -> InstrumentSuggestions:
     search: TickerSearch | None = getattr(request.app.state, "ticker_search", None)
     limiter: RateLimiter | None = getattr(request.app.state, "ticker_search_limiter", None)
@@ -38,7 +50,13 @@ async def get_suggestions(
             headers={**_NO_STORE, "Retry-After": "60"},
         )
     try:
-        result = await search.suggest(q)
+        catalog: CatalogSearch | None = getattr(request.app.state, "catalog_search", None)
+        result = (
+            await asyncio.to_thread(catalog.suggest, q, gift_date=gift_date, page=page)
+            if catalog is not None and source is None else None
+        )
+        if result is None:
+            result = await search.suggest(q, yahoo_only=True) if source == "yahoo" else await search.suggest(q)
     except InvalidSuggestionQueryError as error:
         raise HTTPException(
             status_code=422,

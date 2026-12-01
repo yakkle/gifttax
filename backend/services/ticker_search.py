@@ -64,16 +64,30 @@ class TickerSearch:
         self._active_fetches = 0
         self._counts: Counter[str] = Counter()
 
-    async def suggest(self, query: str) -> InstrumentSuggestions | None:
+    async def suggest(self, query: str, *, yahoo_only: bool = False) -> InstrumentSuggestions | None:
         prefix = normalize_suggestion_query(query)
         if is_korean_name_query(prefix):
             return InstrumentSuggestions(
-                query=prefix, items=match_names(prefix)[:MAX_SUGGESTIONS],
+                query=prefix, items=[] if yahoo_only else match_names(prefix)[:MAX_SUGGESTIONS],
                 stale=False, fresh_for_seconds=5 * _MINUTE,
             )
         if prefix not in self._pending:
             self._pending[prefix] = asyncio.create_task(self._search(prefix))
-        return await asyncio.shield(self._pending[prefix])
+        upstream = await asyncio.shield(self._pending[prefix])
+        if yahoo_only:
+            return upstream
+        local = {item.ticker: item for item in match_tickers(prefix)}
+        if can_search_english_name(prefix):
+            for item in match_names(prefix):
+                local.setdefault(item.ticker, item)
+        if upstream is not None and local:
+            return upstream.model_copy(update={"items": _merge(prefix, upstream.items, list(local.values()))})
+        if upstream is None and local:
+            return InstrumentSuggestions(
+                query=prefix, items=_merge(prefix, [], list(local.values())),
+                stale=False, fresh_for_seconds=_MINUTE,
+            )
+        return upstream
 
     async def _search(self, query: str) -> InstrumentSuggestions | None:
         try:
@@ -82,11 +96,6 @@ class TickerSearch:
             self._pending.pop(query)
 
     async def _resolve(self, query: str) -> InstrumentSuggestions | None:
-        local = {item.ticker: item for item in match_tickers(query)}
-        if can_search_english_name(query):
-            for item in match_names(query):
-                local.setdefault(item.ticker, item)
-        local_candidates = list(local.values())
         # Keep responses from the older ticker-only search out of the name search cache.
         cache_key = f"{'lookup' if uses_prefix_lookup(query) else 'search-v2'}:{query}"
         try:
@@ -97,29 +106,25 @@ class TickerSearch:
         now = int(self._clock())
         if cached is not None and now < cached.expires_at:
             self._counts["hit" if cached.items else "empty_hit"] += 1
-            return self._response(query, cached, local_candidates, now=now)
+            return self._response(query, cached, now=now)
 
         self._counts["miss"] += 1
         fresh = await self._refresh(query, cache_key)
         now = int(self._clock())
         if fresh is not None:
-            return self._response(query, fresh, local_candidates, now=now)
+            return self._response(query, fresh, now=now)
         if cached is not None and cached.items and now < cached.discard_at:
             self._counts["stale_hit"] += 1
-            return self._response(query, cached, local_candidates, now=now)
-        if local_candidates:
-            return InstrumentSuggestions(
-                query=query, items=_merge(query, [], local_candidates), stale=False, fresh_for_seconds=_MINUTE,
-            )
+            return self._response(query, cached, now=now)
         return None
 
     @staticmethod
     def _response(
-        query: str, entry: CachedSuggestions, local: list[InstrumentSuggestion], *, now: int,
+        query: str, entry: CachedSuggestions, *, now: int,
     ) -> InstrumentSuggestions:
         return InstrumentSuggestions(
             query=query,
-            items=_merge(query, entry.items, local),
+            items=entry.items,
             stale=now >= entry.expires_at,
             fresh_for_seconds=max(0, entry.expires_at - now),
         )
