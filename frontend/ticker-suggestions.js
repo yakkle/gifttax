@@ -1,11 +1,19 @@
 (() => {
 const TICKER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.^=_-]{0,63}$/;
+const NAME_PATTERN = /^[A-Za-z0-9가-힣][A-Za-z0-9가-힣 &,().+'_-]{0,63}$/u;
+const HANGUL_PATTERN = /[가-힣]/u;
+const TRAILING_JAMO = /[\u1100-\u11FF\u3130-\u318F]+$/u;
+const ENGLISH_NAME = /[A-Za-z]/;
 const PAGE_CACHE_LIMIT = 100;
 const PAGE_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function normalizeQuery(value) {
-    const trimmed = value.trim();
-    return TICKER_PATTERN.test(trimmed) ? trimmed.toUpperCase() : "";
+    const trimmed = value.normalize("NFC").trim();
+    if (TICKER_PATTERN.test(trimmed)) return trimmed.toUpperCase();
+    const name = trimmed.replace(/\s+/gu, " ");
+    const isName = HANGUL_PATTERN.test(name)
+        || (ENGLISH_NAME.test(name) && name.replace(/[^A-Za-z0-9]/g, "").length >= 3);
+    return isName && NAME_PATTERN.test(name) ? name.toUpperCase() : "";
 }
 
 function createTickerSuggestionClient({
@@ -13,16 +21,19 @@ function createTickerSuggestionClient({
     now = () => performance.now(),
 } = {}) {
     const cache = new Map();
-    return async function search(query, signal) {
-        const requestedAt = now();
+    function getCached(query, requestedAt = now()) {
         const cached = cache.get(query);
-        if (cached) {
-            cache.delete(query);
-            if (requestedAt < cached.expiresAt) {
-                cache.set(query, cached);
-                return cached.items;
-            }
-        }
+        if (!cached) return null;
+        cache.delete(query);
+        if (requestedAt >= cached.expiresAt) return null;
+        cache.set(query, cached);
+        return cached.items;
+    }
+
+    async function search(query, signal) {
+        const requestedAt = now();
+        const cached = getCached(query, requestedAt);
+        if (cached) return cached;
 
         const response = await fetchImpl(`/api/instruments/suggestions?q=${encodeURIComponent(query)}`, {
             signal, credentials: "same-origin", cache: "no-store",
@@ -30,10 +41,11 @@ function createTickerSuggestionClient({
         if (!response.ok) return [];
         const data = await response.json();
         if (signal.aborted || data?.query !== query || !Array.isArray(data.items)) return [];
+        const shortTicker = query.length < 3 && TICKER_PATTERN.test(query);
         const items = data.items.filter((item) =>
             typeof item?.ticker === "string"
             && TICKER_PATTERN.test(item.ticker)
-            && item.ticker.startsWith(query)
+            && (!shortTicker || item.ticker.startsWith(query))
             && ["stock", "etf"].includes(item.asset_type)
         ).slice(0, 10);
 
@@ -44,11 +56,12 @@ function createTickerSuggestionClient({
             if (cache.size > PAGE_CACHE_LIMIT) cache.delete(cache.keys().next().value);
         }
         return items;
-    };
+    }
+    return { getCached, search };
 }
 
 function createTickerSuggestionController({
-    tickerInput, qtyInput, list, search, onSelect, debounceMs = 250,
+    tickerInput, qtyInput, list, search, onSelect, getCached = () => null, debounceMs = 150,
 }) {
     const listeners = new AbortController();
     let focused = false;
@@ -56,16 +69,23 @@ function createTickerSuggestionController({
     let version = 0;
     let timer;
     let pending;
+    let scheduledQuery = "";
     let items = [];
     let activeIndex = -1;
 
     tickerInput.setAttribute("aria-controls", list.id);
+
+    function currentQuery() {
+        const value = tickerInput.value.normalize("NFC");
+        return normalizeQuery(composing ? value.replace(TRAILING_JAMO, "") : value);
+    }
 
     function close() {
         version += 1;
         clearTimeout(timer);
         pending?.abort();
         pending = null;
+        scheduledQuery = "";
         items = [];
         activeIndex = -1;
         list.hidden = true;
@@ -77,10 +97,13 @@ function createTickerSuggestionController({
     function select(index, moveToQuantity = false) {
         const item = items[index];
         if (!item) return;
+        const wasComposing = composing;
+        if (wasComposing) tickerInput.blur();
         tickerInput.value = item.ticker;
         close();
         onSelect();
         if (moveToQuantity) qtyInput.focus();
+        else if (wasComposing) tickerInput.focus({ preventScroll: true });
     }
 
     function highlight(index, scroll = false) {
@@ -135,8 +158,7 @@ function createTickerSuggestionController({
         pending = controller;
         try {
             const results = await search(query, controller.signal);
-            if (version === requestedVersion && focused && !composing && results.length
-                && normalizeQuery(tickerInput.value) === query) {
+            if (version === requestedVersion && focused && results.length && currentQuery() === query) {
                 render(results);
             }
         } catch {
@@ -147,10 +169,16 @@ function createTickerSuggestionController({
     }
 
     function schedule() {
+        const query = focused ? currentQuery() : "";
+        if (query && query === scheduledQuery) return;
         close();
-        if (!focused || composing) return;
-        const query = normalizeQuery(tickerInput.value);
         if (!query) return;
+        scheduledQuery = query;
+        const cached = getCached(query);
+        if (cached) {
+            render(cached);
+            return;
+        }
         const requestedVersion = version;
         timer = setTimeout(() => { void load(query, requestedVersion); }, debounceMs);
     }
@@ -175,9 +203,9 @@ function createTickerSuggestionController({
 
     const listen = (type, handler) => tickerInput.addEventListener(type, handler, { signal: listeners.signal });
     listen("focus", () => { focused = true; });
-    listen("blur", () => { focused = false; close(); });
-    listen("input", (event) => { if (event.isComposing) close(); else schedule(); });
-    listen("compositionstart", () => { composing = true; close(); });
+    listen("blur", () => { focused = false; composing = false; close(); });
+    listen("input", schedule);
+    listen("compositionstart", () => { composing = true; });
     listen("compositionend", () => { composing = false; schedule(); });
     listen("keydown", keydown);
     return { destroy() { listeners.abort(); close(); } };

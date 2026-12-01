@@ -7,9 +7,13 @@ from collections import Counter, OrderedDict
 from collections.abc import Callable
 from time import monotonic, time
 
-from backend.integrations.scraper.yahoo import YahooFinanceError
-from backend.schemas.instruments import InstrumentSuggestions
+from backend.integrations.scraper.yahoo import YahooFinanceError, uses_prefix_lookup
+from backend.schemas.instruments import InstrumentSuggestion, InstrumentSuggestions
+from backend.services.ticker_catalog import match_names, match_tickers
 from backend.services.ticker_suggestions import (
+    MAX_SUGGESTIONS,
+    can_search_english_name,
+    is_korean_name_query,
     normalize_suggestion_query,
     search_ticker_suggestions,
 )
@@ -22,6 +26,24 @@ _HOUR = 60 * _MINUTE
 _DAY = 24 * _HOUR
 _MAX_ACTIVE_FETCHES = 4
 _CACHE_ERRORS = (OSError, sqlite3.Error, ValueError)
+
+
+def _merge(
+    query: str, upstream: list[InstrumentSuggestion], local: list[InstrumentSuggestion],
+) -> list[InstrumentSuggestion]:
+    names = {item.ticker: item for item in local}
+    candidates = {
+        item.ticker: item.model_copy(update={"name": names[item.ticker].name})
+        if item.ticker in names else item
+        for item in upstream
+    }
+    for item in local:
+        candidates.setdefault(item.ticker, item)
+    return sorted(
+        candidates.values(), key=lambda item: (
+            item.ticker != query, not item.ticker.startswith(query), item.ticker not in names,
+        ),
+    )[:MAX_SUGGESTIONS]
 
 
 class TickerSearch:
@@ -44,6 +66,11 @@ class TickerSearch:
 
     async def suggest(self, query: str) -> InstrumentSuggestions | None:
         prefix = normalize_suggestion_query(query)
+        if is_korean_name_query(prefix):
+            return InstrumentSuggestions(
+                query=prefix, items=match_names(prefix)[:MAX_SUGGESTIONS],
+                stale=False, fresh_for_seconds=5 * _MINUTE,
+            )
         if prefix not in self._pending:
             self._pending[prefix] = asyncio.create_task(self._search(prefix))
         return await asyncio.shield(self._pending[prefix])
@@ -55,36 +82,49 @@ class TickerSearch:
             self._pending.pop(query)
 
     async def _resolve(self, query: str) -> InstrumentSuggestions | None:
+        local = {item.ticker: item for item in match_tickers(query)}
+        if can_search_english_name(query):
+            for item in match_names(query):
+                local.setdefault(item.ticker, item)
+        local_candidates = list(local.values())
+        # Keep responses from the older ticker-only search out of the name search cache.
+        cache_key = f"{'lookup' if uses_prefix_lookup(query) else 'search-v2'}:{query}"
         try:
-            cached = await asyncio.to_thread(self.cache.get, query, now=int(self._clock()))
+            cached = await asyncio.to_thread(self.cache.get, cache_key, now=int(self._clock()))
         except _CACHE_ERRORS:
             self._counts["cache_read_error"] += 1
             cached = None
         now = int(self._clock())
         if cached is not None and now < cached.expires_at:
             self._counts["hit" if cached.items else "empty_hit"] += 1
-            return self._response(query, cached, now=now)
+            return self._response(query, cached, local_candidates, now=now)
 
         self._counts["miss"] += 1
-        fresh = await self._refresh(query)
+        fresh = await self._refresh(query, cache_key)
         now = int(self._clock())
         if fresh is not None:
-            return self._response(query, fresh, now=now)
+            return self._response(query, fresh, local_candidates, now=now)
         if cached is not None and cached.items and now < cached.discard_at:
             self._counts["stale_hit"] += 1
-            return self._response(query, cached, now=now)
+            return self._response(query, cached, local_candidates, now=now)
+        if local_candidates:
+            return InstrumentSuggestions(
+                query=query, items=_merge(query, [], local_candidates), stale=False, fresh_for_seconds=_MINUTE,
+            )
         return None
 
     @staticmethod
-    def _response(query: str, entry: CachedSuggestions, *, now: int) -> InstrumentSuggestions:
+    def _response(
+        query: str, entry: CachedSuggestions, local: list[InstrumentSuggestion], *, now: int,
+    ) -> InstrumentSuggestions:
         return InstrumentSuggestions(
             query=query,
-            items=entry.items,
+            items=_merge(query, entry.items, local),
             stale=now >= entry.expires_at,
             fresh_for_seconds=max(0, entry.expires_at - now),
         )
 
-    async def _refresh(self, query: str) -> CachedSuggestions | None:
+    async def _refresh(self, query: str, cache_key: str) -> CachedSuggestions | None:
         now = self._monotonic()
         while self._retry_after and next(iter(self._retry_after.values())) <= now:
             self._retry_after.popitem(last=False)
@@ -114,7 +154,7 @@ class TickerSearch:
             discard_at=fetched_at + (7 * _DAY if items else 5 * _MINUTE),
         )
         try:
-            if not await asyncio.to_thread(self.cache.put, query, entry):
+            if not await asyncio.to_thread(self.cache.put, cache_key, entry):
                 self._counts["oversized_results"] += 1
         except _CACHE_ERRORS:
             self._counts["cache_write_error"] += 1

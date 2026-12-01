@@ -30,9 +30,13 @@ class Element extends EventTarget {
         this.ownerDocument.activeElement = this;
         this.fire("focus");
     }
+    blur() {
+        this.ownerDocument.activeElement = null;
+        this.fire("blur");
+    }
 }
 
-function controls(t, search) {
+function controls(t, search, options = {}) {
     const doc = { createElement: () => new Element(doc) };
     const tickerInput = doc.createElement();
     const qtyInput = doc.createElement();
@@ -43,6 +47,7 @@ function controls(t, search) {
     const controller = createTickerSuggestionController({
         tickerInput, qtyInput, list, search, debounceMs: 0,
         onSelect: () => confirmed.push(tickerInput.value),
+        ...options,
     });
     t.after(() => controller.destroy());
     return {
@@ -131,7 +136,7 @@ test("이전 접두사의 응답은 입력 변경, 포커스 이탈, 행 삭제 
     assert.equal(c.list.hidden, true);
 });
 
-test("IME 조합 중 검색과 확정을 건너뛰고 오류 시 직접 입력을 유지한다", async (t) => {
+test("IME 조합 중에도 검색하며 실패해도 입력값과 기본 키 동작을 유지한다", async (t) => {
     const calls = [];
     const c = controls(t, async (query) => {
         calls.push(query);
@@ -139,16 +144,16 @@ test("IME 조합 중 검색과 확정을 건너뛰고 오류 시 직접 입력�
     });
     c.tickerInput.focus();
     c.tickerInput.fire("compositionstart");
-    c.type("a", { isComposing: true });
+    c.type("인", { isComposing: true });
     await tick();
     assert.equal(c.key("Enter", { isComposing: true }).defaultPrevented, false);
-    assert.deepEqual(calls, []);
+    assert.deepEqual(calls, ["인"]);
     c.tickerInput.fire("compositionend");
     await tick();
-    assert.deepEqual(calls, ["A"]);
+    assert.deepEqual(calls, ["인"]);
     assert.equal(c.list.hidden, true);
     assert.equal(c.key("Tab").defaultPrevented, false);
-    assert.equal(c.tickerInput.value, "a");
+    assert.equal(c.tickerInput.value, "인");
 });
 
 test("포인터가 티커 입력의 포커스를 유지하고 서버 문자열은 텍스트로 표시한다", async (t) => {
@@ -170,7 +175,7 @@ test("포인터가 티커 입력의 포커스를 유지하고 서버 문자열�
 test("정상 후보를 페이지 내에서 공유하며 5분과 서버 유효 시간 중 짧은 쪽을 적용한다", async () => {
     const calls = [];
     let time = 0;
-    const search = createTickerSuggestionClient({
+    const { search } = createTickerSuggestionClient({
         now: () => time,
         fetchImpl: async (url, options) => {
             const query = new URL(url, "https://example.test").searchParams.get("q");
@@ -200,7 +205,7 @@ test("정상 후보를 페이지 내에서 공유하며 5분과 서버 유효 �
 
 test("페이지 캐시는 100개를 넘으면 오래 쓰지 않은 키를 제거하고 오래된 서버 대체 응답은 저장하지 않는다", async () => {
     const calls = [];
-    const search = createTickerSuggestionClient({
+    const { search } = createTickerSuggestionClient({
         now: () => 0,
         fetchImpl: async (url) => {
             const query = url.split("=")[1];
@@ -222,4 +227,103 @@ test("페이지 캐시는 100개를 넘으면 오래 쓰지 않은 키를 제거
     await search("OLD", signal);
     await search("OLD", signal);
     assert.deepEqual(calls.slice(100), ["A100", "A1", "OLD", "OLD"]);
+});
+
+test("다른 행의 검색 결과가 페이지 캐시에 있으면 대기 없이 후보를 연다", async (t) => {
+    let fetches = 0;
+    const { search, getCached } = createTickerSuggestionClient({
+        fetchImpl: async () => {
+            fetches += 1;
+            return {
+                ok: true,
+                json: async () => ({
+                    query: "IN", items: [suggestion("INTC")], stale: false, fresh_for_seconds: 300,
+                }),
+            };
+        },
+    });
+    const first = controls(t, search, { getCached });
+    const second = controls(t, search, { getCached, debounceMs: 1000 });
+    first.type("IN");
+    await tick();
+    second.type("in");
+    assert.equal(second.list.hidden, false);
+    assert.equal(second.list.children[0].children[0].textContent, "INTC");
+    assert.equal(fetches, 1);
+});
+
+test("한글 조합 중 이름 후보를 표시하고 확정 후 Tab으로 티커와 수량에 연결한다", async (t) => {
+    const calls = [];
+    const { search, getCached } = createTickerSuggestionClient({
+        fetchImpl: async (url) => {
+            const query = new URL(url, "https://example.test").searchParams.get("q");
+            calls.push(query);
+            return {
+                ok: true,
+                json: async () => ({
+                    query,
+                    items: [
+                        suggestion("INTC", { name: "인텔", exchange: "NASDAQ" }),
+                        suggestion("INT", { name: "코기 인텔 2배 ETF", asset_type: "etf" }),
+                    ],
+                    stale: false, fresh_for_seconds: 300,
+                }),
+            };
+        },
+    });
+    const c = controls(t, search, { getCached });
+    c.tickerInput.focus();
+    c.tickerInput.fire("compositionstart");
+    c.type("인", { isComposing: true });
+    await tick();
+    assert.equal(c.list.hidden, false);
+    c.type("인ㅌ", { isComposing: true });
+    assert.equal(c.list.hidden, false);
+    c.type("인텔".normalize("NFD"), { isComposing: true });
+    await tick();
+    assert.deepEqual(calls, ["인", "인텔"]);
+    assert.equal(c.key("ArrowDown").defaultPrevented, false);
+    assert.equal(c.key("Enter").defaultPrevented, false);
+    assert.deepEqual(c.confirmed, []);
+    c.tickerInput.fire("compositionend");
+    await tick();
+    assert.deepEqual(calls, ["인", "인텔"]);
+    assert.deepEqual(c.list.children.map((option) => option.children[2].textContent), ["인텔", "코기 인텔 2배 ETF"]);
+    assert.equal(c.key("Tab").defaultPrevented, true);
+    assert.deepEqual(c.confirmed, ["INTC"]);
+    assert.equal(c.doc.activeElement, c.qtyInput);
+});
+
+test("한글 조합 중에도 클릭으로 종목을 선택할 수 있다", async (t) => {
+    const c = controls(t, async () => [suggestion("NET", { name: "클라우드플레어" })]);
+    c.tickerInput.focus();
+    c.tickerInput.fire("compositionstart");
+    c.type("클라우드", { isComposing: true });
+    await tick();
+    c.list.children[0].fire("click");
+    assert.deepEqual(c.confirmed, ["NET"]);
+    assert.equal(c.doc.activeElement, c.tickerInput);
+    assert.equal(c.list.hidden, true);
+});
+
+test("여러 단어 영문 회사명으로도 티커 후보를 받아 확정한다", async (t) => {
+    const { search } = createTickerSuggestionClient({
+        fetchImpl: async (url) => {
+            const query = new URL(url, "https://example.test").searchParams.get("q");
+            assert.equal(query, "ADVANCED MICRO");
+            return {
+                ok: true,
+                json: async () => ({
+                    query, items: [suggestion("AMD", { name: "에이엠디" })],
+                    stale: false, fresh_for_seconds: 300,
+                }),
+            };
+        },
+    });
+    const c = controls(t, search);
+    c.type(" advanced   micro ");
+    await tick();
+    assert.equal(c.list.children[0].children[0].textContent, "AMD");
+    assert.equal(c.key("Tab").defaultPrevented, true);
+    assert.deepEqual(c.confirmed, ["AMD"]);
 });

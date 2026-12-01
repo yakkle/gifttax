@@ -4,7 +4,7 @@ const { createTickerSuggestionClient, createTickerSuggestionController } =
     typeof module !== "undefined" && module.exports
         ? require("./ticker-suggestions.js") : globalThis.GiftTickerSuggestions;
 const instrumentRows = new WeakMap();
-const searchTickers = createTickerSuggestionClient();
+const tickerSuggestionClient = createTickerSuggestionClient();
 let instrumentRowId = 0;
 
 const API_BASE = "";
@@ -95,7 +95,7 @@ function initStockRow(row) {
     });
     const suggestions = createTickerSuggestionController({
         tickerInput: ticker, qtyInput: row.querySelector('[name="qty"]'), list,
-        search: searchTickers, onSelect: () => { void controller.lookup(); },
+        ...tickerSuggestionClient, onSelect: () => { void controller.lookup(); },
     });
     const rowController = {
         ...controller,

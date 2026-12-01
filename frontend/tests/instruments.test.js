@@ -45,6 +45,21 @@ test("자동 판별 유형과 통화를 표시하고 수동 선택란을 숨긴�
     assert.equal(c.assetInput.disabled, true);
 });
 
+test("선택 전 한글 종목명은 시세 조회를 보내지 않고 확정한 티커만 조회한다", async () => {
+    const calls = [];
+    const c = controls(async (url) => {
+        calls.push(url);
+        return response(detection("INT", "etf", "USD"));
+    }, "인텔");
+
+    await assert.rejects(c.controller.selection(), /검색 후보에서 종목을 선택/);
+    assert.deepEqual(calls, []);
+    assert.match(c.status.textContent, /티커를 직접 입력/);
+    c.tickerInput.value = "INT";
+    assert.equal(await c.controller.selection(), "auto");
+    assert.deepEqual(calls, ["/api/instruments/INT"]);
+});
+
 test("누락된 유형과 조회 실패에만 수동 선택을 허용한다", async () => {
     for (const fetch of [async () => response({ ticker: "QQQ", detection_status: "needs_selection", currency: "USD" }),
         async () => { throw new Error("offline"); }, async () => response(null, 503)]) {

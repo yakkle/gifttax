@@ -4,6 +4,7 @@ import asyncio
 import sqlite3
 from contextlib import closing
 from threading import Event
+from unicodedata import normalize
 from unittest.mock import Mock, call
 
 import pytest
@@ -26,6 +27,7 @@ def setup_search(monkeypatch, tmp_path, provider):
     cache = TickerSuggestionCache(tmp_path / "ticker-cache.sqlite3")
     cache.initialize()
     monkeypatch.setattr(ticker_search, "search_ticker_suggestions", provider)
+    monkeypatch.setattr(ticker_search, "match_tickers", lambda query: [])
     now = Mock(return_value=0)
     service = ticker_search.TickerSearch(
         cache, allow_fetch=lambda: True, clock=now, monotonic_clock=now,
@@ -91,6 +93,20 @@ def test_valid_empty_replaces_prior_candidates_and_expires_in_five_minutes(monke
         now.return_value = DAY + 300
         assert await search.suggest("A") is None
         assert provider.call_count == 3
+
+    asyncio.run(scenario())
+
+
+def test_short_lookup_does_not_reuse_legacy_empty_search_cache(monkeypatch, tmp_path):
+    intel = InstrumentSuggestion(ticker="INTC", asset_type="stock")
+    provider = Mock(return_value=[intel])
+    cache, search, _ = setup_search(monkeypatch, tmp_path, provider)
+    cache.put("IN", CachedSuggestions([], 0, 300, 300))
+
+    async def scenario():
+        assert (await search.suggest("IN")).items == [intel]
+        assert (await search.suggest("in")).items == [intel]
+        provider.assert_called_once_with("IN")
 
     asyncio.run(scenario())
 
@@ -218,7 +234,7 @@ def test_api_persists_normalized_keys_and_keeps_existing_lookup(monkeypatch, tmp
         result = client.get(ENDPOINT, params={"q": " aa "})
         assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
         assert result.json()["query"] == "AA"
-        assert result.json()["items"] == [APPLE.model_copy(update={"exchange": "NASDAQ"}).model_dump()]
+        assert result.json()["items"] == [APPLE.model_copy(update={"name": "애플", "exchange": "NASDAQ"}).model_dump()]
         assert client.get("/api/instruments/aapl").json()["detection_status"] == "detected"
     with TestClient(app) as client:
         assert client.get(ENDPOINT, params={"q": "aa"}).json()["items"] == result.json()["items"]
@@ -235,9 +251,70 @@ def test_api_distinguishes_provider_unavailability_and_client_throttle(monkeypat
     monkeypatch.setattr(yahoo, "search_instrument_quotes", Mock(side_effect=yahoo.YahooFinanceError()))
     with TestClient(app) as client:
         app.state.ticker_search_limiter = RateLimiter(per_client=1, total=10)
-        unavailable = client.get(ENDPOINT, params={"q": "ISF"})
+        unavailable = client.get(ENDPOINT, params={"q": "ZZUNKNOWN"})
         assert unavailable.status_code == 503
         assert unavailable.json()["detail"]["code"] == "SUGGESTIONS_UNAVAILABLE"
-        blocked = client.get(ENDPOINT, params={"q": "ISF"})
+        blocked = client.get(ENDPOINT, params={"q": "ZZUNKNOWN"})
         assert blocked.status_code == 429
         assert blocked.headers["Retry-After"] == "60"
+
+
+def test_api_korean_names_and_aliases_work_without_yahoo_or_sqlite(monkeypatch, tmp_path):
+    monkeypatch.setenv("GIFTTAX_DATABASE_PATH", str(tmp_path / "feedback.sqlite3"))
+    provider = Mock(side_effect=AssertionError("Korean search must stay local"))
+    monkeypatch.setattr(yahoo, "search_instrument_quotes", provider)
+    with TestClient(app) as client:
+        cache_read = Mock(side_effect=AssertionError("Korean search does not need SQLite"))
+        monkeypatch.setattr(app.state.ticker_search.cache, "get", cache_read)
+        for term, expected in (
+            (normalize("NFD", "인텔"), [("INTC", "stock"), ("INT", "etf")]),
+            (" 인텔   2배 ", [("INT", "etf")]),
+            ("클라우드", [("NET", "stock")]),
+            ("큐큐큐", [("QQQ", "etf"), ("QQQM", "etf"), ("TQQQ", "etf")]),
+            ("알파벳 c", [("GOOG", "stock")]),
+            ("토요타", [("7203.T", "stock")]),
+            ("없는종목", []),
+        ):
+            response = client.get(ENDPOINT, params={"q": term})
+            assert response.status_code == 200
+            assert [(item["ticker"], item["asset_type"]) for item in response.json()["items"]] == expected
+            assert all(item["name"] for item in response.json()["items"])
+        assert client.get(ENDPOINT, params={"q": "인텔<"}).status_code == 422
+        provider.assert_not_called()
+        cache_read.assert_not_called()
+
+
+def test_catalog_fills_reported_prefix_gaps_and_preserves_exact_match(monkeypatch, tmp_path):
+    monkeypatch.setenv("GIFTTAX_DATABASE_PATH", str(tmp_path / "feedback.sqlite3"))
+    intel = yahoo.YahooSearchQuote("INTC", "EQUITY", "Intel Corporation", "NASDAQ")
+    monkeypatch.setattr(yahoo, "search_instrument_quotes", Mock(side_effect=[
+        [intel], [intel], yahoo.YahooFinanceError(), [],
+    ]))
+    with TestClient(app) as client:
+        for term, expected in (
+            ("IN", [("INTC", "인텔"), ("INT", "코기 인텔 2배 ETF")]),
+            ("INT", [("INT", "코기 인텔 2배 ETF"), ("INTC", "인텔")]),
+            ("IS", [("ISF.L", "아이셰어즈 코어 FTSE 100 ETF")]),
+            ("EU", [("EUNL.DE", "아이셰어즈 코어 MSCI 월드 ETF")]),
+        ):
+            response = client.get(ENDPOINT, params={"q": term})
+            assert response.status_code == 200
+            assert [(item["ticker"], item["name"]) for item in response.json()["items"]] == expected
+
+
+def test_english_names_merge_yahoo_and_local_aliases_with_new_cache(monkeypatch, tmp_path):
+    monkeypatch.setenv("GIFTTAX_DATABASE_PATH", str(tmp_path / "feedback.sqlite3"))
+    provider = Mock(return_value=[])
+    monkeypatch.setattr(yahoo, "search_instrument_quotes", provider)
+    with TestClient(app) as client:
+        app.state.ticker_search.cache.put("GOOGLE", CachedSuggestions([], 0, 4_000_000_000, 4_000_000_000))
+        response = client.get(ENDPOINT, params={"q": "Google"})
+        assert response.status_code == 200
+        assert [item["ticker"] for item in response.json()["items"]] == ["GOOGL", "GOOG"]
+        assert client.get(ENDPOINT, params={"q": "google"}).json()["items"] == response.json()["items"]
+        provider.assert_called_once_with("GOOGLE")
+
+        provider.return_value = [yahoo.YahooSearchQuote("CRM", "EQUITY", "Salesforce, Inc.", "NYSE")]
+        item, = client.get(ENDPOINT, params={"q": "salesforce, inc."}).json()["items"]
+        assert item["ticker"] == "CRM"
+        assert item["name"] == "Salesforce, Inc."

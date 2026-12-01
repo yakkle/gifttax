@@ -21,8 +21,9 @@ function createInstrumentController({ tickerInput, currencyInput, assetInput, ma
         assetInput.required = !manualGroup.hidden;
         retry.hidden = !["needs_selection", "invalid"].includes(state.phase);
         let text = {
-            empty: "티커를 입력하면 주식·ETF 유형과 시세 통화를 확인합니다.",
+            empty: "티커 또는 종목명을 입력해 주세요.",
             idle: "입력을 마치면 종목을 확인합니다.",
+            name: "검색 후보에서 종목을 선택하거나 티커를 직접 입력해 주세요.",
             loading: "종목 정보를 확인하고 있습니다…",
             detected: `자동 판별: ${effectiveType() === "etf" ? "ETF" : "주식"}`,
             needs_selection: state.message || "유형을 확인할 수 없습니다. 주식 또는 ETF를 선택해 주세요.",
@@ -53,14 +54,17 @@ function createInstrumentController({ tickerInput, currencyInput, assetInput, ma
         abort?.abort();
         pending = null;
         assetInput.value = "";
-        state = { ticker: normalizedTicker(), phase: normalizedTicker() ? "idle" : "empty", info: null };
+        const ticker = normalizedTicker();
+        const isName = /[가-힣\s&,()+']/u.test(ticker.normalize("NFC"));
+        const phase = isName ? "name" : ticker ? "idle" : "empty";
+        state = { ticker, phase, info: null };
         render();
     }
 
     function lookup(force = false) {
         if (destroyed) return Promise.resolve(state);
         if (normalizedTicker() !== state.ticker) edit();
-        if (!state.ticker) return Promise.resolve(state);
+        if (!state.ticker || state.phase === "name") return Promise.resolve(state);
         if (pending) return pending;
         if (!force && state.phase !== "idle") return Promise.resolve(state);
         const requestVersion = ++version;
@@ -117,6 +121,7 @@ function createInstrumentController({ tickerInput, currencyInput, assetInput, ma
         if (destroyed || normalizedTicker() !== state.ticker || ["empty", "idle", "loading"].includes(state.phase)) {
             fail("종목 입력을 확인한 뒤 다시 계산해 주세요.");
         }
+        if (state.phase === "name") fail("검색 후보에서 종목을 선택해 주세요.");
         if (state.phase === "invalid") fail(state.message || "종목 코드를 확인해 주세요.");
         if (state.phase === "unsupported") fail("해외 상장 주식과 ETF만 지원합니다.");
         if (state.info?.currency && !supportedCurrencies.includes(state.info.currency)) {

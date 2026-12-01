@@ -32,11 +32,10 @@ def _search_text(quote_data: dict, key: str) -> str | None:
     return (value.strip() or None) if isinstance(value, str) else None
 
 
-def _parse_search_quotes(payload: object) -> list[YahooSearchQuote]:
-    if not isinstance(payload, dict) or not isinstance(payload.get("quotes"), list):
+def _parse_search_quotes(rows: object) -> list[YahooSearchQuote]:
+    if not isinstance(rows, list):
         raise YahooFinanceError("Yahoo 종목 검색 응답을 확인할 수 없습니다.")
 
-    rows = payload["quotes"]
     quotes = []
     for row in rows:
         if not isinstance(row, dict):
@@ -46,8 +45,8 @@ def _parse_search_quotes(payload: object) -> list[YahooSearchQuote]:
         if symbol and quote_type:
             quotes.append(YahooSearchQuote(
                 symbol=symbol,
-                quote_type=quote_type,
-                name=_search_text(row, "longname") or _search_text(row, "shortname"),
+                quote_type=quote_type.upper(),
+                name=_search_text(row, "longname") or _search_text(row, "shortname") or _search_text(row, "shortName"),
                 exchange=_search_text(row, "exchDisp") or _search_text(row, "exchange"),
             ))
 
@@ -56,16 +55,8 @@ def _parse_search_quotes(payload: object) -> list[YahooSearchQuote]:
     return quotes
 
 
-def search_instrument_quotes(query: str) -> list[YahooSearchQuote]:
-    """Yahoo의 종목 검색 결과를 읽는다. 후보의 선별과 순서는 서비스에서 결정한다."""
-    url = "https://query1.finance.yahoo.com/v1/finance/search"
-    params = {
-        "q": query,
-        "quotesCount": 20,
-        "newsCount": 0,
-        "listsCount": 0,
-        "enableFuzzyQuery": "false",
-    }
+def _get_search_payload(path: str, params: dict[str, str | int]) -> dict:
+    url = f"https://query1.finance.yahoo.com/v1/finance/{path}"
     try:
         with requests.Session(impersonate="chrome") as session:
             response = session.get(url, params=params, timeout=3)
@@ -78,7 +69,51 @@ def search_instrument_quotes(query: str) -> list[YahooSearchQuote]:
         payload = response.json()
     except ValueError as error:
         raise YahooFinanceError("Yahoo 종목 검색 응답을 읽을 수 없습니다.") from error
-    return _parse_search_quotes(payload)
+    if not isinstance(payload, dict):
+        raise YahooFinanceError("Yahoo 종목 검색 응답을 확인할 수 없습니다.")
+    return payload
+
+
+def uses_prefix_lookup(query: str) -> bool:
+    return len(query) <= 2
+
+
+def _lookup_instrument_quotes(query: str) -> list[YahooSearchQuote]:
+    payload = _get_search_payload("lookup", {
+        "query": query,
+        "type": "all",
+        "start": 0,
+        "count": 25,
+        "formatted": "false",
+        "fetchPricingData": "false",
+        "lang": "en-US",
+        "region": "US",
+    })
+    finance = payload.get("finance")
+    if not isinstance(finance, dict) or finance.get("error") or not isinstance(finance.get("result"), list):
+        raise YahooFinanceError("Yahoo 종목 조회 응답을 확인할 수 없습니다.")
+
+    quotes = []
+    for result in finance["result"]:
+        if not isinstance(result, dict):
+            raise YahooFinanceError("Yahoo 종목 조회 응답을 확인할 수 없습니다.")
+        quotes.extend(_parse_search_quotes(result.get("documents")))
+    return quotes
+
+
+def search_instrument_quotes(query: str) -> list[YahooSearchQuote]:
+    """Yahoo 후보를 읽는다. 짧은 접두사는 더 많은 후보를 주는 종목 조회를 사용한다."""
+    if uses_prefix_lookup(query):
+        return _lookup_instrument_quotes(query)
+
+    payload = _get_search_payload("search", {
+        "q": query,
+        "quotesCount": 20,
+        "newsCount": 0,
+        "listsCount": 0,
+        "enableFuzzyQuery": "false",
+    })
+    return _parse_search_quotes(payload.get("quotes"))
 
 
 def _get_instrument_chart(ticker: str, params: dict) -> dict:
