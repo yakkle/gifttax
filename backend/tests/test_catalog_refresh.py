@@ -72,11 +72,12 @@ def test_catalog_and_feedback_have_separate_alembic_histories(database, tmp_path
     command.upgrade(Config(str(root / "alembic.ini"), ini_section="catalog"), "head")
     tables = {
         "catalog_snapshots", "catalog_source_records", "catalog_listings", "catalog_evidence_checks",
+        "catalog_aliases",
     }
     for path in (database.path, tmp_path / "instrument-catalog.sqlite3"):
         with closing(sqlite3.connect(path)) as connection:
             assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
-                "0002_listing_evidence",
+                "0003_catalog_aliases",
             )
             assert {
                 name
@@ -178,6 +179,7 @@ def test_lifespan_starts_refresh_and_creates_a_backup_with_contact(tmp_path, mon
         await stop.wait()
 
     monkeypatch.setattr("backend.main.maintain_catalog_evidence", wait_for_shutdown)
+    monkeypatch.setattr("backend.main.maintain_catalog_aliases", wait_for_shutdown)
     monkeypatch.setenv("GIFTTAX_DATABASE_PATH", str(tmp_path / "feedback.sqlite3"))
     monkeypatch.setenv("GIFTTAX_CATALOG_CONTACT", "ops@example.com")
     monkeypatch.setattr(catalog_refresh, "fetch_market", lambda market, **kwargs: sources_for(market))

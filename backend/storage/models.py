@@ -71,6 +71,23 @@ class CatalogEvidenceCheck(CatalogBase):
     checked_on: Mapped[str] = mapped_column(Text)
 
 
+class CatalogAlias(CatalogBase):
+    __tablename__ = "catalog_aliases"
+    __table_args__ = (
+        Index("catalog_aliases_source", "source", "market", "exchange"),
+        {"sqlite_strict": True},
+    )
+
+    market: Mapped[str] = mapped_column(Text, primary_key=True)
+    exchange: Mapped[str] = mapped_column(Text, primary_key=True)
+    issuer_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    symbol: Mapped[str] = mapped_column(Text, primary_key=True)
+    source: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    preferred: Mapped[int] = mapped_column(Integer)
+    source_url: Mapped[str | None] = mapped_column(Text)
+
+
 class Feedback(Base):
     __tablename__ = "feedback"
     __table_args__ = (

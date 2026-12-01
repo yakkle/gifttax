@@ -20,6 +20,7 @@ from backend.middleware.feedback import FeedbackBoundaryMiddleware
 from backend.middleware.rate_limit import RateLimiter
 from backend.middleware.usage import UsageMiddleware
 from backend.services.admin_sessions import AdminAuthError
+from backend.services.catalog_alias_refresh import maintain_catalog_aliases
 from backend.services.catalog_evidence import maintain_catalog_evidence
 from backend.services.catalog_refresh import maintain_catalog
 from backend.services.feedback import FeedbackError
@@ -66,31 +67,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     cache_maintenance = asyncio.create_task(ticker_search.maintain(stop, cache_ready))
     catalog_database = CatalogDatabase(settings.catalog_database_path)
-    catalog_maintenance = None
-    catalog_evidence = None
+    catalog_tasks = []
     if settings.catalog_contact:
         storage_paths = {settings.database_path.resolve(), cache_path.resolve()}
         if {catalog_database.path.resolve(), catalog_database.backup_path.resolve()} & storage_paths:
             logger.error("The catalog database and backup must be separate from existing stores")
         else:
-            catalog_maintenance = asyncio.create_task(
-                maintain_catalog(catalog_database, stop, contact=settings.catalog_contact)
-            )
-            catalog_evidence = asyncio.create_task(
-                maintain_catalog_evidence(catalog_database, stop, contact=settings.catalog_contact)
-            )
+            catalog_tasks = [
+                asyncio.create_task(maintain(catalog_database, stop, contact=settings.catalog_contact))
+                for maintain in (maintain_catalog, maintain_catalog_evidence, maintain_catalog_aliases)
+            ]
     try:
         await ready.wait()
         await cache_ready.wait()
         yield
     finally:
         stop.set()
-        tasks = [maintenance, cache_maintenance]
-        if catalog_maintenance is not None:
-            tasks.append(catalog_maintenance)
-        if catalog_evidence is not None:
-            tasks.append(catalog_evidence)
-        await asyncio.gather(*tasks, ticker_search.drain())
+        await asyncio.gather(maintenance, cache_maintenance, *catalog_tasks, ticker_search.drain())
         catalog_database.dispose()
         del app.state.ticker_search
         del app.state.ticker_search_limiter

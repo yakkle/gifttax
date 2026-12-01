@@ -67,3 +67,14 @@ class ListingEvidence:
     delisting_url: str | None = None
     delisting_filed_on: date | None = None
     withdrawn: bool = False
+
+
+@dataclass(frozen=True)
+class CatalogAliasEvidence:
+    market: CatalogMarket
+    exchange: str
+    issuer_id: str
+    symbol: str
+    name: str
+    preferred: bool
+    source_url: str | None = None

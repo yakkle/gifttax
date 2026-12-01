@@ -89,6 +89,8 @@ Docker의 `gifttax-data` 볼륨에 `/tmp/gifttax/instrument-catalog.sqlite3`과 
 
 일본 종목은 금융청 EDINET 공시에서 개별 확인한 종목과 이력을 제공한다. 자료는 EDINET 공개 공시와 코드 파일에서 종목 식별 정보와 날짜를 추출·가공한 것이다. 실제 제공 범위는 연결 가능한 공시에 따라 달라진다.
 
+한글 이름과 별칭은 앱이 관리하는 이름과 [Wikidata CC0 데이터](https://www.wikidata.org/wiki/Wikidata:Licensing)를 사용한다. Wikidata는 한국시간 매주 월요일 09:30에 나스닥·뉴욕·도쿄 거래소별로 갱신한다. 거래소, 티커, 발행인 식별자가 같은 종목에만 별칭을 연결하며, 갱신 실패 시 마지막 정상본을 유지한다.
+
 ## API 사용법
 
 관리자 로그인·패스키 등록·JWT 대체 모드·인증 복구는
