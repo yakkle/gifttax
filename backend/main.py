@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -19,14 +20,18 @@ from backend.middleware.feedback import FeedbackBoundaryMiddleware
 from backend.middleware.rate_limit import RateLimiter
 from backend.middleware.usage import UsageMiddleware
 from backend.services.admin_sessions import AdminAuthError
+from backend.services.catalog_refresh import maintain_catalog
 from backend.services.feedback import FeedbackError
 from backend.services.retention import maintain_storage
 from backend.services.ticker_search import TickerSearch
 from backend.services.usage import UsageError, UsageService
 from backend.settings import Settings
 from backend.storage.database import Database
+from backend.storage.instrument_catalog import CatalogDatabase
 from backend.storage.ticker_cache import TickerSuggestionCache
 from backend.storage.usage import UsageRepository
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -59,13 +64,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
     )
     cache_maintenance = asyncio.create_task(ticker_search.maintain(stop, cache_ready))
+    catalog_database = CatalogDatabase(settings.catalog_database_path)
+    catalog_maintenance = None
+    if settings.catalog_contact:
+        storage_paths = {settings.database_path.resolve(), cache_path.resolve()}
+        if {catalog_database.path.resolve(), catalog_database.backup_path.resolve()} & storage_paths:
+            logger.error("The catalog database and backup must be separate from existing stores")
+        else:
+            catalog_maintenance = asyncio.create_task(
+                maintain_catalog(catalog_database, stop, contact=settings.catalog_contact)
+            )
     try:
         await ready.wait()
         await cache_ready.wait()
         yield
     finally:
         stop.set()
-        await asyncio.gather(maintenance, cache_maintenance, ticker_search.drain())
+        tasks = [maintenance, cache_maintenance]
+        if catalog_maintenance is not None:
+            tasks.append(catalog_maintenance)
+        await asyncio.gather(*tasks, ticker_search.drain())
+        catalog_database.dispose()
         del app.state.ticker_search
         del app.state.ticker_search_limiter
         del app.state.usage_service

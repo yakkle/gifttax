@@ -10,6 +10,35 @@ class Base(DeclarativeBase):
     __table_args__ = {"sqlite_strict": True}
 
 
+class CatalogBase(DeclarativeBase):
+    __table_args__ = {"sqlite_strict": True}
+
+
+class CatalogSnapshot(CatalogBase):
+    __tablename__ = "catalog_snapshots"
+
+    source: Mapped[str] = mapped_column(Text, primary_key=True)
+    market: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(Text)
+    row_count: Mapped[int] = mapped_column(Integer)
+    scheduled_at: Mapped[int] = mapped_column(Integer)
+    checked_at: Mapped[int] = mapped_column(Integer)
+
+
+class CatalogSourceRecord(CatalogBase):
+    __tablename__ = "catalog_source_records"
+
+    source: Mapped[str] = mapped_column(Text, ForeignKey("catalog_snapshots.source"), primary_key=True)
+    source_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    issuer_id: Mapped[str | None] = mapped_column(Text)
+    symbol: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    english_name: Mapped[str | None] = mapped_column(Text)
+    exchange: Mapped[str | None] = mapped_column(Text)
+    reported_type: Mapped[str | None] = mapped_column(Text)
+
+
 class Feedback(Base):
     __tablename__ = "feedback"
     __table_args__ = (

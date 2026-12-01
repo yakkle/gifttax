@@ -79,6 +79,14 @@ ruff check .
 mypy backend/
 ```
 
+## 종목 목록 수집 운영
+
+`GIFTTAX_CATALOG_CONTACT`에 SEC 요청에 표시할 운영 이메일을 설정하면 SEC EDGAR와 일본 금융청 EDINET 목록 수집을 시작한다. 한국시간 09:15와 19:15에 갱신하며, 재시작 시 마지막 미처리 회차를 실행한다. 오류가 나면 해당 시장의 마지막 정상본을 유지하고 15분 뒤 다시 시도한다. 새 파일의 유효 행이 직전 정상본보다 20% 넘게 줄어들면 갱신을 보류한다.
+
+Docker의 `gifttax-data` 볼륨에 `/tmp/gifttax/instrument-catalog.sqlite3`과 최신 정상 백업 `instrument-catalog.backup.sqlite3`을 둔다. 볼륨 장애에 대비해 백업 파일을 별도 저장소로 복사한다. 복원할 때는 앱을 정지하고 백업의 `PRAGMA quick_check` 및 `PRAGMA foreign_key_check`를 확인한 뒤, 기존 DB와 WAL·SHM 파일을 별도 경로에 보관하고 백업을 원래 DB 경로에 복사한다. 앱을 재시작하면 Alembic 마이그레이션과 목록 갱신이 실행된다. 수동 마이그레이션은 `alembic -n catalog upgrade head`를 사용한다.
+
+EDINET 목록의 증권코드와 분류는 일본 금융청 공개 파일에서 추출한 값이다. 현재 수집 목록은 상장 이력이나 상품 유형을 확정하는 데 쓰이지 않으며, 자동완성 API와는 후속 작업에서 연결한다.
+
 ## API 사용법
 
 관리자 로그인·패스키 등록·JWT 대체 모드·인증 복구는

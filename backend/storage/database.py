@@ -25,11 +25,17 @@ SQLITE_TIMEOUT_SECONDS = 5
 _MIGRATION_LOCK = RLock()
 
 
-def migration_config() -> Config:
-    config = Config()
+def migration_config(section: str = "alembic") -> Config:
+    config = Config(ini_section=section)
+    scripts = Path(__file__).parent / "alembic"
     config.set_main_option(
-        "script_location", str(Path(__file__).parent / "alembic").replace("%", "%%")
+        "script_location", str(scripts).replace("%", "%%")
     )
+    if section == "catalog":
+        config.set_main_option(
+            "version_locations", str(scripts / "catalog_versions").replace("%", "%%"),
+        )
+        config.set_main_option("path_separator", "os")
     return config
 
 
@@ -51,7 +57,7 @@ def _enable_wal(connection: sqlite3.Connection) -> None:
         try:
             mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
             if mode != "wal":
-                raise sqlite3.OperationalError("The feedback database requires WAL journal mode")
+                raise sqlite3.OperationalError("The SQLite database requires WAL journal mode")
             return
         except sqlite3.OperationalError as error:
             code = getattr(error, "sqlite_errorcode", 0) & 0xFF
@@ -70,7 +76,9 @@ class PurgeResult:
     challenges: int
 
 
-class Database:
+class SQLiteDatabase:
+    migration_section = "alembic"
+
     def __init__(self, path: Path) -> None:
         self.path = path
         self.engine = create_engine(
@@ -104,13 +112,15 @@ class Database:
     def initialize(self) -> None:
         # Alembic's command context is process-global; serialize in-process runs.
         with _MIGRATION_LOCK, self.migration_connection() as connection:
-            config = migration_config()
+            config = migration_config(self.migration_section)
             config.attributes["connection"] = connection
             command.upgrade(config, "head")
 
     def dispose(self) -> None:
         self.engine.dispose()
 
+
+class Database(SQLiteDatabase):
     def purge_expired(self, *, now: int, feedback_before: int, usage_before: int) -> PurgeResult:
         """Apply service-provided cutoffs atomically, retaining daily aggregates."""
         statements = (
