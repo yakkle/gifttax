@@ -85,7 +85,9 @@ mypy backend/
 
 Docker의 `gifttax-data` 볼륨에 `/tmp/gifttax/instrument-catalog.sqlite3`과 최신 정상 백업 `instrument-catalog.backup.sqlite3`을 둔다. 볼륨 장애에 대비해 백업 파일을 별도 저장소로 복사한다. 복원할 때는 앱을 정지하고 백업의 `PRAGMA quick_check` 및 `PRAGMA foreign_key_check`를 확인한 뒤, 기존 DB와 WAL·SHM 파일을 별도 경로에 보관하고 백업을 원래 DB 경로에 복사한다. 앱을 재시작하면 Alembic 마이그레이션과 목록 갱신이 실행된다. 수동 마이그레이션은 `alembic -n catalog upgrade head`를 사용한다.
 
-EDINET 목록의 증권코드와 분류는 일본 금융청 공개 파일에서 추출한 값이다. 현재 수집 목록은 상장 이력이나 상품 유형을 확정하는 데 쓰이지 않으며, 자동완성 API와는 후속 작업에서 연결한다.
+미국 종목은 공개 공시 표지와 Form N-CEN에서 주식·ETF를 확인한다. 최초에는 최근 1년치 Form 25·25-NSE를 처리하며, 종목·거래소·종류·시행일을 연결할 수 있는 기록만 반영한다. 미국 공시 수집은 백그라운드에서 나누어 처리한다. 목록에서만 사라진 종목은 확인 중으로 보존한다.
+
+일본 종목은 금융청 EDINET 공시에서 개별 확인한 종목과 이력을 제공한다. 자료는 EDINET 공개 공시와 코드 파일에서 종목 식별 정보와 날짜를 추출·가공한 것이다. 실제 제공 범위는 연결 가능한 공시에 따라 달라진다.
 
 ## API 사용법
 

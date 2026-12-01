@@ -20,6 +20,7 @@ from backend.middleware.feedback import FeedbackBoundaryMiddleware
 from backend.middleware.rate_limit import RateLimiter
 from backend.middleware.usage import UsageMiddleware
 from backend.services.admin_sessions import AdminAuthError
+from backend.services.catalog_evidence import maintain_catalog_evidence
 from backend.services.catalog_refresh import maintain_catalog
 from backend.services.feedback import FeedbackError
 from backend.services.retention import maintain_storage
@@ -66,6 +67,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     cache_maintenance = asyncio.create_task(ticker_search.maintain(stop, cache_ready))
     catalog_database = CatalogDatabase(settings.catalog_database_path)
     catalog_maintenance = None
+    catalog_evidence = None
     if settings.catalog_contact:
         storage_paths = {settings.database_path.resolve(), cache_path.resolve()}
         if {catalog_database.path.resolve(), catalog_database.backup_path.resolve()} & storage_paths:
@@ -73,6 +75,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         else:
             catalog_maintenance = asyncio.create_task(
                 maintain_catalog(catalog_database, stop, contact=settings.catalog_contact)
+            )
+            catalog_evidence = asyncio.create_task(
+                maintain_catalog_evidence(catalog_database, stop, contact=settings.catalog_contact)
             )
     try:
         await ready.wait()
@@ -83,6 +88,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tasks = [maintenance, cache_maintenance]
         if catalog_maintenance is not None:
             tasks.append(catalog_maintenance)
+        if catalog_evidence is not None:
+            tasks.append(catalog_evidence)
         await asyncio.gather(*tasks, ticker_search.drain())
         catalog_database.dispose()
         del app.state.ticker_search

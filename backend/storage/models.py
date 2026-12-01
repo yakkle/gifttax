@@ -39,6 +39,38 @@ class CatalogSourceRecord(CatalogBase):
     reported_type: Mapped[str | None] = mapped_column(Text)
 
 
+class CatalogListing(CatalogBase):
+    __tablename__ = "catalog_listings"
+    __table_args__ = (
+        CheckConstraint("asset_type IN ('stock', 'etf')"),
+        Index("catalog_listings_symbol", "market", "exchange", "symbol", "issuer_id"),
+        {"sqlite_strict": True},
+    )
+
+    listing_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    market: Mapped[str] = mapped_column(Text)
+    issuer_id: Mapped[str] = mapped_column(Text)
+    symbol: Mapped[str] = mapped_column(Text)
+    exchange: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    asset_type: Mapped[str] = mapped_column(Text)
+    first_seen_on: Mapped[str] = mapped_column(Text)
+    last_seen_on: Mapped[str] = mapped_column(Text)
+    listed_on: Mapped[str | None] = mapped_column(Text)
+    delisted_on: Mapped[str | None] = mapped_column(Text)
+    delisting_filed_on: Mapped[str | None] = mapped_column(Text)
+    delisting_url: Mapped[str | None] = mapped_column(Text)
+    source_url: Mapped[str] = mapped_column(Text)
+    missing_since: Mapped[str | None] = mapped_column(Text)
+
+
+class CatalogEvidenceCheck(CatalogBase):
+    __tablename__ = "catalog_evidence_checks"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    checked_on: Mapped[str] = mapped_column(Text)
+
+
 class Feedback(Base):
     __tablename__ = "feedback"
     __table_args__ = (

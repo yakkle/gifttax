@@ -3,12 +3,14 @@
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from sqlalchemy import delete, insert, select
 
 from backend.schemas.catalog import CatalogMarket, SourceInventory
+from backend.storage.catalog_listings import reconcile_inventory
 from backend.storage.database import SQLITE_TIMEOUT_SECONDS, SQLiteDatabase
 from backend.storage.models import CatalogSnapshot, CatalogSourceRecord
 
@@ -72,6 +74,9 @@ class CatalogDatabase(SQLiteDatabase):
                     session.execute(insert(CatalogSourceRecord), [
                         {"source": inventory.source, **asdict(record)} for record in inventory.records
                     ])
+            reconcile_inventory(
+                session, market, inventories, day=datetime.fromtimestamp(checked_at, UTC).date(),
+            )
         return True
 
     def backup(self) -> None:
