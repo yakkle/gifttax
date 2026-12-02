@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, LargeBinary, Text, text
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    LargeBinary,
+    Text,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -28,6 +37,11 @@ class CatalogSnapshot(CatalogBase):
 
 class CatalogSourceRecord(CatalogBase):
     __tablename__ = "catalog_source_records"
+    __table_args__ = (
+        Index("catalog_source_records_symbol", "source", "symbol"),
+        Index("catalog_source_records_issuer", "source", "issuer_id"),
+        {"sqlite_strict": True},
+    )
 
     source: Mapped[str] = mapped_column(Text, ForeignKey("catalog_snapshots.source"), primary_key=True)
     source_key: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -37,6 +51,23 @@ class CatalogSourceRecord(CatalogBase):
     english_name: Mapped[str | None] = mapped_column(Text)
     exchange: Mapped[str | None] = mapped_column(Text)
     reported_type: Mapped[str | None] = mapped_column(Text)
+
+
+class CatalogSourceTitleTerm(CatalogBase):
+    __tablename__ = "catalog_source_title_terms"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("source", "source_key"),
+            ("catalog_source_records.source", "catalog_source_records.source_key"),
+            ondelete="CASCADE",
+        ),
+        Index("catalog_source_title_terms_record", "source", "source_key"),
+        {"sqlite_strict": True},
+    )
+
+    term: Mapped[str] = mapped_column(Text, primary_key=True)
+    source: Mapped[str] = mapped_column(Text, primary_key=True)
+    source_key: Mapped[str] = mapped_column(Text, primary_key=True)
 
 
 class CatalogListing(CatalogBase):

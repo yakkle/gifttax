@@ -10,10 +10,10 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, insert, select
 
-from backend.schemas.catalog import CatalogMarket, SourceInventory
+from backend.schemas.catalog import CatalogMarket, SourceInventory, source_title_terms
 from backend.storage.catalog_listings import reconcile_inventory
 from backend.storage.database import SQLITE_TIMEOUT_SECONDS, SQLiteDatabase
-from backend.storage.models import CatalogSnapshot, CatalogSourceRecord
+from backend.storage.models import CatalogSnapshot, CatalogSourceRecord, CatalogSourceTitleTerm
 
 _SEOUL = ZoneInfo("Asia/Seoul")
 
@@ -77,6 +77,13 @@ class CatalogDatabase(SQLiteDatabase):
                     session.execute(insert(CatalogSourceRecord), [
                         {"source": inventory.source, **asdict(record)} for record in inventory.records
                     ])
+                    if inventory.source == "sec_tickers":
+                        terms = [
+                            {"source": inventory.source, "source_key": record.source_key, "term": term}
+                            for record in inventory.records for term in sorted(source_title_terms(record.name))
+                        ]
+                        if terms:
+                            session.execute(insert(CatalogSourceTitleTerm), terms)
             reconcile_inventory(
                 session, market, inventories, day=datetime.fromtimestamp(checked_at, _SEOUL).date(),
             )

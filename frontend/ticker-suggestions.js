@@ -4,8 +4,8 @@ const NAME_PATTERN = /^[A-Za-z0-9가-힣][A-Za-z0-9가-힣 &,().+'_-]{0,63}$/u;
 const HANGUL_PATTERN = /[가-힣]/u;
 const TRAILING_JAMO = /[\u1100-\u11FF\u3130-\u318F]+$/u;
 const ENGLISH_NAME = /[A-Za-z]/;
-const PAGE_CACHE_LIMIT = 100;
-const PAGE_CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_LIMIT = 100;
+const CACHE_TTL_MS = 5 * 60 * 1000;
 
 function normalizeQuery(value) {
     const trimmed = value.normalize("NFC").trim();
@@ -21,65 +21,53 @@ function createTickerSuggestionClient({
     now = () => performance.now(),
 } = {}) {
     const cache = new Map();
-    const cacheKey = (query, { giftDate = "", page = 1, source = "" } = {}) =>
-        JSON.stringify([query, giftDate, page, source]);
-    function getCachedPage(query, options, requestedAt = now()) {
-        const key = cacheKey(query, options);
+    const cacheKey = (query, giftDate) => JSON.stringify([query, giftDate]);
+    function getCached(query, giftDate = "", requestedAt = now()) {
+        const key = cacheKey(query, giftDate);
         const cached = cache.get(key);
         if (!cached) return null;
         cache.delete(key);
         if (requestedAt >= cached.expiresAt) return null;
         cache.set(key, cached);
-        return cached.data;
+        return cached.items;
     }
 
-    async function searchPage(query, signal, { giftDate = "", page = 1, source = "" } = {}) {
-        const options = { giftDate, page, source };
+    async function search(query, signal, giftDate = "") {
         const requestedAt = now();
-        const cached = getCachedPage(query, options, requestedAt);
+        const cached = getCached(query, giftDate, requestedAt);
         if (cached) return cached;
 
         const request = [`q=${encodeURIComponent(query)}`];
         if (giftDate) request.push(`gift_date=${encodeURIComponent(giftDate)}`);
-        if (page > 1) request.push(`page=${page}`);
-        if (source) request.push(`source=${source}`);
         const response = await fetchImpl(`/api/instruments/suggestions?${request.join("&")}`, {
             signal, credentials: "same-origin", cache: "no-store",
         });
-        if (!response.ok) return null;
+        if (!response.ok) return [];
         const data = await response.json();
-        if (signal.aborted || data?.query !== query || !Array.isArray(data.items)) return null;
+        if (signal.aborted || data?.query !== query || !Array.isArray(data.items)) return [];
         const shortTicker = query.length < 3 && TICKER_PATTERN.test(query);
         const items = data.items.filter((item) =>
             typeof item?.ticker === "string"
             && TICKER_PATTERN.test(item.ticker)
             && (item.listing_id || !shortTicker || item.ticker.startsWith(query))
-            && ["stock", "etf"].includes(item.asset_type)
+            && (["stock", "etf"].includes(item.asset_type)
+                || (item.classification_pending === true && item.asset_type === null))
         ).slice(0, 10);
-        const result = {
-            items, hasMore: data.has_more === true,
-            yahooAvailable: data.yahoo_available === true,
-        };
-
-        const ttl = Math.min(PAGE_CACHE_TTL_MS, data.fresh_for_seconds * 1000);
+        const ttl = Math.min(CACHE_TTL_MS, data.fresh_for_seconds * 1000);
         if (items.length && data.stale === false && Number.isFinite(ttl) && now() < requestedAt + ttl) {
-            const key = cacheKey(query, options);
+            const key = cacheKey(query, giftDate);
             cache.delete(key);
-            cache.set(key, { data: result, expiresAt: requestedAt + ttl });
-            if (cache.size > PAGE_CACHE_LIMIT) cache.delete(cache.keys().next().value);
+            cache.set(key, { items, expiresAt: requestedAt + ttl });
+            if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
         }
-        return result;
+        return items;
     }
-    return {
-        getCachedPage, searchPage,
-        getCached: (query) => getCachedPage(query)?.items ?? null,
-        search: async (query, signal) => (await searchPage(query, signal))?.items ?? [],
-    };
+    return { getCached, search };
 }
 
 function createTickerSuggestionController({
     tickerInput, qtyInput, list, search, onSelect, getCached = () => null, debounceMs = 150,
-    searchPage, getCachedPage, giftDateInput = null,
+    giftDateInput = null,
 }) {
     const listeners = new AbortController();
     let focused = false;
@@ -89,10 +77,6 @@ function createTickerSuggestionController({
     let pending;
     let scheduledQuery = "";
     let items = [];
-    let matches = [];
-    let loadedPage = 1;
-    let hasMore = false;
-    let yahooAvailable = false;
     let activeIndex = -1;
     const giftDate = () => giftDateInput?.value || "";
 
@@ -110,10 +94,6 @@ function createTickerSuggestionController({
         pending = null;
         scheduledQuery = "";
         items = [];
-        matches = [];
-        loadedPage = 1;
-        hasMore = false;
-        yahooAvailable = false;
         activeIndex = -1;
         list.hidden = true;
         list.replaceChildren();
@@ -124,11 +104,6 @@ function createTickerSuggestionController({
     function select(index, moveToQuantity = false) {
         const item = items[index];
         if (!item) return;
-        if (item.action) {
-            const options = item.action === "page" ? { page: loadedPage + 1 } : { source: "yahoo" };
-            void load(currentQuery(), version, { ...options, giftDate: giftDate() });
-            return;
-        }
         const wasComposing = composing;
         if (wasComposing) tickerInput.blur();
         tickerInput.value = item.ticker;
@@ -156,13 +131,12 @@ function createTickerSuggestionController({
             option.className = "ticker-suggestion";
             option.setAttribute("role", "option");
             option.setAttribute("aria-selected", "false");
-            if (item.action) option.className += " ticker-suggestion-action";
             const ticker = doc.createElement("strong");
-            ticker.textContent = item.action === "page" ? "더 보기"
-                : item.action === "yahoo" ? "Yahoo 후보 더 찾기" : item.ticker;
+            ticker.textContent = item.ticker;
             const meta = doc.createElement("span");
             meta.className = "ticker-suggestion-meta";
-            const kind = item.asset_type === "etf" ? "ETF" : "주식";
+            const kind = item.classification_pending ? "유형 확인 필요"
+                : item.asset_type === "etf" ? "ETF" : "주식";
             const listing = {
                 checking: "확인 중", delisting_pending: "상장폐지 예정", delisted: "상장폐지",
             }[item.listing_status];
@@ -173,8 +147,7 @@ function createTickerSuggestionController({
                 typeof item.evidence_url === "string"
                     && item.evidence_url.startsWith("https://disclosure2dl.edinet-fsa.go.jp/") && "EDINET 가공",
             ].filter(Boolean).join(" · ");
-            option.append(ticker);
-            if (!item.action) option.append(meta);
+            option.append(ticker, meta);
             if (typeof item.name === "string" && item.name) {
                 const name = doc.createElement("span");
                 name.className = "ticker-suggestion-name";
@@ -196,44 +169,14 @@ function createTickerSuggestionController({
         highlight(0);
     }
 
-    function showPage(result, options = {}) {
-        const append = options.page > 1 || options.source === "yahoo";
-        const identity = (item) => item.listing_id || item.ticker;
-        const have = new Set(matches.map(identity));
-        const tickers = new Set(matches.map((item) => item.ticker));
-        const incoming = append ? result.items.filter((item) =>
-            !have.has(identity(item)) && (options.source !== "yahoo" || !tickers.has(item.ticker))
-        ) : result.items;
-        const firstNew = append ? matches.length : 0;
-        matches = append ? [...matches, ...incoming] : incoming;
-        if (options.source === "yahoo") {
-            yahooAvailable = false;
-        } else {
-            loadedPage = options.page || 1;
-            hasMore = result.hasMore;
-            if (!append) yahooAvailable = result.yahooAvailable;
-        }
-        if (matches.length) {
-            render([
-                ...matches,
-                ...(hasMore ? [{ action: "page" }] : []),
-                ...(yahooAvailable ? [{ action: "yahoo" }] : []),
-            ]);
-            if (append && incoming.length) highlight(firstNew, true);
-        }
-    }
-
-    async function load(query, requestedVersion, options) {
-        pending?.abort();
+    async function load(query, requestedVersion, date) {
         const controller = new AbortController();
         pending = controller;
         try {
-            const results = searchPage
-                ? await searchPage(query, controller.signal, options)
-                : { items: await search(query, controller.signal) };
-            if (results && pending === controller && version === requestedVersion && focused
-                && currentQuery() === query && giftDate() === options.giftDate) {
-                showPage(results, options);
+            const results = await search(query, controller.signal, date);
+            if (results.length && pending === controller && version === requestedVersion && focused
+                && currentQuery() === query && giftDate() === date) {
+                render(results);
             }
         } catch {
             // Direct ticker entry remains available if suggestions cannot load.
@@ -244,19 +187,19 @@ function createTickerSuggestionController({
 
     function schedule() {
         const query = focused ? currentQuery() : "";
-        const options = { giftDate: giftDate() };
-        const key = JSON.stringify([query, options.giftDate]);
+        const date = giftDate();
+        const key = JSON.stringify([query, date]);
         if (query && key === scheduledQuery) return;
         close();
         if (!query) return;
         scheduledQuery = key;
-        const cached = getCachedPage ? getCachedPage(query, options) : getCached(query);
-        if (cached) {
-            showPage(getCachedPage ? cached : { items: cached }, options);
+        const cached = getCached(query, date);
+        if (cached?.length) {
+            render(cached);
             return;
         }
         const requestedVersion = version;
-        timer = setTimeout(() => { void load(query, requestedVersion, options); }, debounceMs);
+        timer = setTimeout(() => { void load(query, requestedVersion, date); }, debounceMs);
     }
 
     function keydown(event) {

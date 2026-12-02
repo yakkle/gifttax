@@ -12,6 +12,7 @@ from backend.schemas.instruments import (
     CatalogInstrumentSuggestion,
     CatalogInstrumentSuggestions,
     ListingStatus,
+    UnclassifiedInstrumentSuggestion,
 )
 from backend.services.instruments import InstrumentError
 from backend.services.ticker_suggestions import (
@@ -20,7 +21,7 @@ from backend.services.ticker_suggestions import (
     normalize_suggestion_query,
 )
 from backend.storage.catalog_search import CatalogSearchRepository
-from backend.storage.models import CatalogListing
+from backend.storage.models import CatalogListing, CatalogSourceRecord
 
 logger = logging.getLogger(__name__)
 _KOREA = ZoneInfo("Asia/Seoul")
@@ -51,17 +52,22 @@ class CatalogSearch:
             return None
         if not rows and page == 1:
             return None
-        items = [
-            CatalogInstrumentSuggestion(
+        items: list[CatalogInstrumentSuggestion | UnclassifiedInstrumentSuggestion] = []
+        for row in rows:
+            if isinstance(row, CatalogSourceRecord):
+                items.append(UnclassifiedInstrumentSuggestion(
+                    ticker=row.symbol, name=names.get(row.source_key, row.name), exchange=row.exchange,
+                    classification_pending=True,
+                ))
+                continue
+            items.append(CatalogInstrumentSuggestion(
                 ticker=row.symbol, name=names.get(row.listing_id, row.name), exchange=row.exchange,
                 asset_type=cast(AssetType, row.asset_type), listing_id=row.listing_id,
                 listing_status=listing_status(row, today), listed_on=row.listed_on,
                 delisted_on=row.delisted_on,
                 history_unverified=bool(gift_date and day.isoformat() < (row.listed_on or row.first_seen_on)),
                 evidence_url=row.delisting_url or row.source_url,
-            )
-            for row in rows
-        ]
+            ))
         return CatalogInstrumentSuggestions(
             query=normalized, items=items, stale=False, fresh_for_seconds=300,
             page=page, has_more=has_more, yahoo_available=not is_korean_name_query(normalized),

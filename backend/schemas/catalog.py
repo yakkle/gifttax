@@ -49,6 +49,10 @@ def title_terms(value: str) -> set[str]:
     return {"".join(words[index:]) for index in range(len(words))}
 
 
+def source_title_terms(value: str) -> set[str]:
+    return title_terms(value) | set(search_words(value))
+
+
 @dataclass(frozen=True)
 class SourceRecord:
     source_key: str

@@ -31,11 +31,19 @@ class InstrumentDetection(InstrumentMetadata):
     message: str | None = None
 
 
-class InstrumentSuggestion(BaseModel):
+class SuggestionIdentity(BaseModel):
     ticker: str
     name: str | None = None
     exchange: str | None = None
+
+
+class InstrumentSuggestion(SuggestionIdentity):
     asset_type: AssetType
+
+
+class UnclassifiedInstrumentSuggestion(SuggestionIdentity):
+    asset_type: None = None
+    classification_pending: Literal[True]
 
 
 class CatalogInstrumentSuggestion(InstrumentSuggestion):
@@ -49,7 +57,7 @@ class CatalogInstrumentSuggestion(InstrumentSuggestion):
 
 class InstrumentSuggestions(BaseModel):
     query: str
-    items: list[CatalogInstrumentSuggestion | InstrumentSuggestion]
+    items: list[CatalogInstrumentSuggestion | InstrumentSuggestion | UnclassifiedInstrumentSuggestion]
     stale: bool
     fresh_for_seconds: int = Field(ge=0)
 

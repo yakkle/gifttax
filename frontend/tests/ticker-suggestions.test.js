@@ -61,7 +61,30 @@ function controls(t, search, options = {}) {
     };
 }
 
-test("증여일·페이지·출처가 다른 검색은 캐시를 공유하지 않는다", async () => {
+test("SEC 후보의 유형이 미확인이어도 표시하고 티커로 선택할 수 있다", async (t) => {
+    const candidate = {
+        ticker: "DIS", name: "Walt Disney Co", exchange: "NYSE", asset_type: null,
+        classification_pending: true,
+    };
+    const client = createTickerSuggestionClient({
+        fetchImpl: async (url) => ({ ok: true, json: async () => ({
+            query: new URL(url, "https://example.test").searchParams.get("q"),
+            items: [candidate], stale: false, fresh_for_seconds: 60,
+        }) }),
+    });
+    const c = controls(t, client.search, client);
+    c.type("DI");
+    await tick();
+    assert.equal(c.list.children[0].children[0].textContent, "DIS");
+    c.type("disney");
+    await tick();
+    assert.equal(c.list.children[0].children[1].textContent, "유형 확인 필요 · NYSE");
+    assert.equal(c.list.children[0].children[2].textContent, "Walt Disney Co");
+    assert.equal(c.key("Tab").defaultPrevented, true);
+    assert.deepEqual(c.confirmed, ["DIS"]);
+});
+
+test("증여일이 다른 검색은 캐시를 공유하지 않는다", async () => {
     const calls = [];
     const client = createTickerSuggestionClient({
         fetchImpl: async (url) => {
@@ -73,19 +96,16 @@ test("증여일·페이지·출처가 다른 검색은 캐시를 공유하지 �
         },
     });
     const signal = new AbortController().signal;
-    const options = { giftDate: "2026-09-01", page: 2 };
-    assert.equal((await client.searchPage("IN", signal, options)).hasMore, true);
-    await client.searchPage("IN", signal, options);
-    await client.searchPage("IN", signal, { ...options, giftDate: "2026-11-01" });
-    await client.searchPage("IN", signal, { giftDate: options.giftDate, source: "yahoo" });
+    assert.deepEqual(await client.search("IN", signal, "2026-09-01"), [suggestion("INTC")]);
+    await client.search("IN", signal, "2026-09-01");
+    await client.search("IN", signal, "2026-11-01");
     assert.deepEqual(calls, [
-        "/api/instruments/suggestions?q=IN&gift_date=2026-09-01&page=2",
-        "/api/instruments/suggestions?q=IN&gift_date=2026-11-01&page=2",
-        "/api/instruments/suggestions?q=IN&gift_date=2026-09-01&source=yahoo",
+        "/api/instruments/suggestions?q=IN&gift_date=2026-09-01",
+        "/api/instruments/suggestions?q=IN&gift_date=2026-11-01",
     ]);
 });
 
-test("더 보기와 Yahoo 후보를 추가하고 날짜가 맞는 상장폐지 후보의 ID를 넘긴다", async (t) => {
+test("종목 후보만 표시하고 날짜가 맞는 상장폐지 후보의 ID를 넘긴다", async (t) => {
     const giftDateInput = new Element({});
     giftDateInput.value = "2026-09-01";
     const calls = [];
@@ -93,33 +113,35 @@ test("더 보기와 Yahoo 후보를 추가하고 날짜가 맞는 상장폐지 �
     const delisted = suggestion("INT", {
         listing_id: "old-listing", listing_status: "delisted", delisted_on: "2026-10-01",
     });
-    const c = controls(t, undefined, {
-        giftDateInput, onSelect: (item) => selected.push(item),
-        searchPage: async (query, _, options) => {
-            calls.push([query, options]);
-            if (options.source) return { items: [suggestion("INT"), suggestion("INTR")] };
-            if (options.page > 1) return { items: [suggestion("INTC")], hasMore: false };
-            return { items: [delisted], hasMore: true, yahooAvailable: true };
+    const client = createTickerSuggestionClient({
+        fetchImpl: async (url) => {
+            calls.push(url);
+            return { ok: true, json: async () => ({
+                query: "IN", has_more: true, yahoo_available: true,
+                items: url.includes("2026-09-01") ? [delisted, suggestion("INTC")] : [suggestion("INTC")],
+            }) };
         },
     });
+    const c = controls(t, client.search, { ...client, giftDateInput, onSelect: (item) => selected.push(item) });
     c.type("IN");
     await tick();
     assert.match(c.list.children[0].children[1].textContent, /상장폐지 2026-10-01/);
-    assert.equal(c.list.children[1].children[0].textContent, "더 보기");
+    assert.deepEqual(c.list.children.map((row) => row.children[0].textContent), ["INT", "INTC"]);
     c.key("ArrowDown");
-    c.key("Enter");
-    await tick();
-    assert.equal(c.list.children[2].children[0].textContent, "Yahoo 후보 더 찾기");
-    c.list.children[2].fire("click");
-    await tick();
-    assert.deepEqual(c.list.children.map((row) => row.children[0].textContent), ["INT", "INTC", "INTR"]);
+    c.key("ArrowDown");
+    assert.equal(c.list.children[0].getAttribute("aria-selected"), "true");
     c.list.children[0].fire("pointerdown", { button: 0, pointerType: "touch" });
     c.list.children[0].fire("click");
     assert.equal(selected[0].listing_id, "old-listing");
     assert.equal(c.tickerInput.value, "INT");
-    assert.deepEqual(calls.map(([, options]) => options), [
-        { giftDate: "2026-09-01" }, { giftDate: "2026-09-01", page: 2 },
-        { giftDate: "2026-09-01", source: "yahoo" },
+    c.type("IN");
+    giftDateInput.value = "2026-11-01";
+    giftDateInput.fire("change");
+    await tick();
+    assert.deepEqual(c.list.children.map((row) => row.children[0].textContent), ["INTC"]);
+    assert.deepEqual(calls, [
+        "/api/instruments/suggestions?q=IN&gift_date=2026-09-01",
+        "/api/instruments/suggestions?q=IN&gift_date=2026-11-01",
     ]);
 });
 

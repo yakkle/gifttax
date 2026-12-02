@@ -261,7 +261,6 @@ main {
 .ticker-suggestion:hover { background: #eef6ff; }
 .ticker-suggestion-meta { margin-inline-start: 6px; font-size: 0.78rem; color: #526479; }
 .ticker-suggestion-name { display: block; margin-top: 2px; font-size: 0.85rem; }
-.ticker-suggestion-action { color: #24527a; display: flex; align-items: center; }
 
 .instrument-info {
     grid-column: 1 / -1;
