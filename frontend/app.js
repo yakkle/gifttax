@@ -1,6 +1,10 @@
 const { createInstrumentController } = typeof module !== "undefined" && module.exports
     ? require("./instruments.js") : globalThis.GiftInstruments;
+const { createTickerSuggestionClient, createTickerSuggestionController } =
+    typeof module !== "undefined" && module.exports
+        ? require("./ticker-suggestions.js") : globalThis.GiftTickerSuggestions;
 const instrumentRows = new WeakMap();
+const tickerSuggestionClient = createTickerSuggestionClient();
 let instrumentRowId = 0;
 
 const API_BASE = "";
@@ -75,9 +79,12 @@ function updateGiftDateHelp() {
 }
 
 function initStockRow(row) {
+    const id = ++instrumentRowId;
     const status = row.querySelector(".instrument-status");
-    status.id = `instrument-status-${++instrumentRowId}`;
+    status.id = `instrument-status-${id}`;
     const ticker = row.querySelector('[name="ticker"]');
+    const list = row.querySelector(".ticker-suggestions");
+    list.id = `ticker-suggestions-${id}`;
     ticker.setAttribute("aria-describedby", status.id);
     row.querySelector('[name="currency"]').setAttribute("aria-describedby", status.id);
     const controller = createInstrumentController({
@@ -86,9 +93,21 @@ function initStockRow(row) {
         manualGroup: row.querySelector(".manual-selection"), status,
         retry: row.querySelector(".instrument-retry"), onChange: updateGiftDateHelp,
     });
-    instrumentRows.set(row, controller);
+    const suggestions = createTickerSuggestionController({
+        tickerInput: ticker, qtyInput: row.querySelector('[name="qty"]'), list,
+        ...tickerSuggestionClient, onSelect: controller.selectCandidate,
+        giftDateInput: document.getElementById("gift-date"),
+    });
+    const rowController = {
+        ...controller,
+        destroy() {
+            suggestions.destroy();
+            controller.destroy();
+        },
+    };
+    instrumentRows.set(row, rowController);
     updateGiftDateHelp();
-    return controller;
+    return rowController;
 }
 
 function addStock() {
@@ -141,8 +160,11 @@ async function calculateGift(formData) {
         const qty = Number(row.querySelector('[name="qty"]').value);
         const currency = row.querySelector('[name="currency"]').value;
         if (!Number.isSafeInteger(qty) || qty <= 0) throw new Error(`${ticker}: 수량은 양의 정수로 입력해 주세요.`);
-        stocks.push({ ticker, qty, currency, asset_type: assetType });
-        selections.push({ state: controller.getState(), type: controller.effectiveType() });
+        const listingId = controller.getListingId();
+        stocks.push({
+            ticker, qty, currency, asset_type: assetType, ...(listingId && { listing_id: listingId }),
+        });
+        selections.push({ state: controller.getState(), type: controller.effectiveType(), listingId });
     }
     const currentRows = Array.from(document.querySelectorAll(".stock-row"));
     if (document.getElementById("gift-date").value !== giftDate
@@ -150,12 +172,14 @@ async function calculateGift(formData) {
         const current = instrumentRows.get(row);
         return currentRows[index] !== row || current.getState() !== selections[index].state
             || current.effectiveType() !== selections[index].type
+            || current.getListingId() !== selections[index].listingId
             || row.querySelector('[name="ticker"]').value.trim().toUpperCase() !== stocks[index].ticker
             || Number(row.querySelector('[name="qty"]').value) !== stocks[index].qty
             || row.querySelector('[name="currency"]').value !== stocks[index].currency;
     })) throw new Error("조회 중 종목 입력이 변경되었습니다. 다시 계산해 주세요.");
     const help = getGiftDateHelp(giftDate, stockRows.map((row) => instrumentRows.get(row).effectiveType()));
-    if (help.warning) throw new Error(help.text);
+    const needsHistory = selections.some(({ state }) => state.phase === "catalog_history");
+    if (help.warning && !needsHistory) throw new Error(help.text);
     const response = await fetch(`${API_BASE}/api/calculate`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ gift_date: giftDate, stocks }),
