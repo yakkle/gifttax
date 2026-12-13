@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import EmailStr, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,6 +11,16 @@ class Settings(BaseSettings):
 
     database_path: Path = Path("/tmp/gifttax/feedback.sqlite3")
     retention_interval_seconds: int = Field(default=86400, ge=60)
+    catalog_contact: EmailStr | None = None
+
+    @field_validator("catalog_contact", mode="before")
+    @classmethod
+    def empty_catalog_contact(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @property
+    def catalog_database_path(self) -> Path:
+        return self.database_path.with_name("instrument-catalog.sqlite3")
 
     @field_validator("database_path")
     @classmethod

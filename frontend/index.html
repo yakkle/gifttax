@@ -61,7 +61,10 @@
                     <div id="stocks-container"></div>
                     <template id="stock-row-template">
                         <div class="stock-row">
-                            <input type="text" name="ticker" placeholder="티커 (예: AAPL, QQQ)" aria-label="종목 티커" autocomplete="off" maxlength="64" required>
+                            <div class="ticker-control">
+                                <input type="text" name="ticker" placeholder="예: AAPL, 인텔, Apple" aria-label="종목 티커 또는 회사명" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false" maxlength="64" required>
+                                <ul class="ticker-suggestions" role="listbox" aria-label="티커 후보" hidden></ul>
+                            </div>
                             <input type="number" name="qty" placeholder="수량" aria-label="증여 수량" min="1" step="1" required>
                             <div class="control-shell control-shell-select currency-control">
                                 <select name="currency" aria-label="입력 통화">
@@ -187,6 +190,7 @@
     </div>
 
     <script src="instruments.js"></script>
+    <script src="ticker-suggestions.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

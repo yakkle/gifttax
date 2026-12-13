@@ -225,6 +225,43 @@ main {
 .stock-row > input,
 .stock-row > .control-shell { min-width: 0; }
 
+.ticker-control {
+    position: relative;
+    min-width: 0;
+}
+
+.ticker-suggestions {
+    position: absolute;
+    inset-inline: 0;
+    top: calc(100% + 4px);
+    z-index: 5;
+    max-height: min(17.5rem, 40vh);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
+    list-style: none;
+    padding: 4px;
+    border: 1px solid var(--control-border);
+    border-radius: var(--control-radius);
+    background: var(--control-bg);
+    color: var(--control-text);
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.16);
+}
+
+.ticker-suggestion {
+    min-height: 44px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.ticker-suggestion[aria-selected="true"],
+.ticker-suggestion:hover { background: #eef6ff; }
+.ticker-suggestion-meta { margin-inline-start: 6px; font-size: 0.78rem; color: #526479; }
+.ticker-suggestion-name { display: block; margin-top: 2px; font-size: 0.85rem; }
+
 .instrument-info {
     grid-column: 1 / -1;
     display: flex;
@@ -515,7 +552,7 @@ main {
         width: 100%;
     }
 
-    .stock-row input[type="text"] {
+    .stock-row > .ticker-control {
         grid-column: 1 / 3;
         grid-row: 1;
     }

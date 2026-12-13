@@ -2,12 +2,137 @@
 
 from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, LargeBinary, Text, text
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    LargeBinary,
+    Text,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
     __table_args__ = {"sqlite_strict": True}
+
+
+class CatalogBase(DeclarativeBase):
+    __table_args__ = {"sqlite_strict": True}
+
+
+class CatalogSnapshot(CatalogBase):
+    __tablename__ = "catalog_snapshots"
+
+    source: Mapped[str] = mapped_column(Text, primary_key=True)
+    market: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(Text)
+    row_count: Mapped[int] = mapped_column(Integer)
+    scheduled_at: Mapped[int] = mapped_column(Integer)
+    checked_at: Mapped[int] = mapped_column(Integer)
+
+
+class CatalogSourceRecord(CatalogBase):
+    __tablename__ = "catalog_source_records"
+    __table_args__ = (
+        Index("catalog_source_records_symbol", "source", "symbol"),
+        Index("catalog_source_records_issuer", "source", "issuer_id"),
+        {"sqlite_strict": True},
+    )
+
+    source: Mapped[str] = mapped_column(Text, ForeignKey("catalog_snapshots.source"), primary_key=True)
+    source_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    issuer_id: Mapped[str | None] = mapped_column(Text)
+    symbol: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    english_name: Mapped[str | None] = mapped_column(Text)
+    exchange: Mapped[str | None] = mapped_column(Text)
+    reported_type: Mapped[str | None] = mapped_column(Text)
+
+
+class CatalogSourceTitleTerm(CatalogBase):
+    __tablename__ = "catalog_source_title_terms"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("source", "source_key"),
+            ("catalog_source_records.source", "catalog_source_records.source_key"),
+            ondelete="CASCADE",
+        ),
+        Index("catalog_source_title_terms_record", "source", "source_key"),
+        {"sqlite_strict": True},
+    )
+
+    term: Mapped[str] = mapped_column(Text, primary_key=True)
+    source: Mapped[str] = mapped_column(Text, primary_key=True)
+    source_key: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
+class CatalogListing(CatalogBase):
+    __tablename__ = "catalog_listings"
+    __table_args__ = (
+        CheckConstraint("asset_type IN ('stock', 'etf')"),
+        Index("catalog_listings_symbol", "market", "exchange", "symbol", "issuer_id"),
+        Index("catalog_listings_ticker_search", "symbol", "listing_id"),
+        {"sqlite_strict": True},
+    )
+
+    listing_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    market: Mapped[str] = mapped_column(Text)
+    issuer_id: Mapped[str] = mapped_column(Text)
+    symbol: Mapped[str] = mapped_column(Text)
+    exchange: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    asset_type: Mapped[str] = mapped_column(Text)
+    first_seen_on: Mapped[str] = mapped_column(Text)
+    last_seen_on: Mapped[str] = mapped_column(Text)
+    listed_on: Mapped[str | None] = mapped_column(Text)
+    delisted_on: Mapped[str | None] = mapped_column(Text)
+    delisting_filed_on: Mapped[str | None] = mapped_column(Text)
+    delisting_url: Mapped[str | None] = mapped_column(Text)
+    source_url: Mapped[str] = mapped_column(Text)
+    missing_since: Mapped[str | None] = mapped_column(Text)
+
+
+class CatalogEvidenceCheck(CatalogBase):
+    __tablename__ = "catalog_evidence_checks"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    checked_on: Mapped[str] = mapped_column(Text)
+
+
+class CatalogAlias(CatalogBase):
+    __tablename__ = "catalog_aliases"
+    __table_args__ = (
+        Index("catalog_aliases_source", "source", "market", "exchange"),
+        Index("catalog_aliases_name_search", "name_key"),
+        {"sqlite_strict": True},
+    )
+
+    market: Mapped[str] = mapped_column(Text, primary_key=True)
+    exchange: Mapped[str] = mapped_column(Text, primary_key=True)
+    issuer_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    symbol: Mapped[str] = mapped_column(Text, primary_key=True)
+    source: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    preferred: Mapped[int] = mapped_column(Integer)
+    source_url: Mapped[str | None] = mapped_column(Text)
+    name_key: Mapped[str] = mapped_column(Text, server_default=text("''"))
+
+
+class CatalogTitleTerm(CatalogBase):
+    __tablename__ = "catalog_title_terms"
+    __table_args__ = (
+        Index("catalog_title_terms_listing", "listing_id"),
+        {"sqlite_strict": True},
+    )
+
+    term: Mapped[str] = mapped_column(Text, primary_key=True)
+    listing_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("catalog_listings.listing_id", ondelete="CASCADE"), primary_key=True,
+    )
 
 
 class Feedback(Base):

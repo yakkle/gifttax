@@ -7,9 +7,11 @@ function element(value = "") {
     const events = new Map();
     return {
         value, hidden: false, disabled: false, required: false, textContent: "", innerHTML: "",
-        addEventListener(type, fn) { events.set(type, fn); },
-        fire(type) { events.get(type)?.(); },
+        addEventListener(type, fn) { events.set(type, [...(events.get(type) || []), fn]); },
+        fire(type) { for (const fn of events.get(type) || []) fn({}); },
         setAttribute(name, value) { this[name] = value; },
+        removeAttribute(name) { delete this[name]; },
+        replaceChildren() {},
         focus() { this.focused = true; },
         classList: { remove() {}, add() {} },
     };
@@ -41,6 +43,40 @@ test("자동 판별 유형과 통화를 표시하고 수동 선택란을 숨긴�
     assert.match(c.status.textContent, /자동 판별: ETF · 시세 통화 USD/);
     assert.equal(c.manualGroup.hidden, true);
     assert.equal(c.assetInput.disabled, true);
+});
+
+test("선택 전 한글 종목명은 시세 조회를 보내지 않고 확정한 티커만 조회한다", async () => {
+    const calls = [];
+    const c = controls(async (url) => {
+        calls.push(url);
+        return response(detection("INT", "etf", "USD"));
+    }, "인텔");
+
+    await assert.rejects(c.controller.selection(), /검색 후보에서 종목을 선택/);
+    assert.deepEqual(calls, []);
+    assert.match(c.status.textContent, /티커를 직접 입력/);
+    c.tickerInput.value = "INT";
+    assert.equal(await c.controller.selection(), "auto");
+    assert.deepEqual(calls, ["/api/instruments/INT"]);
+});
+
+test("상장폐지 후보는 시세 조회 없이 선택 ID를 보존하며 입력 편집으로 초기화된다", async () => {
+    let fetchCount = 0;
+    const c = controls(async () => {
+        fetchCount += 1;
+        return response(detection("NET", "stock"));
+    }, "NET");
+    c.controller.selectCandidate({
+        ticker: "NET", asset_type: "stock", listing_id: "historical", listing_status: "delisted",
+    });
+    assert.equal(c.controller.getListingId(), "historical");
+    assert.equal(await c.controller.selection(), "stock");
+    assert.equal(fetchCount, 0);
+    assert.match(c.status.textContent, /과거 시세 검증/);
+    c.tickerInput.fire("input");
+    assert.equal(c.controller.getListingId(), null);
+    assert.equal(await c.controller.selection(), "auto");
+    assert.equal(fetchCount, 1);
 });
 
 test("누락된 유형과 조회 실패에만 수동 선택을 허용한다", async () => {
@@ -237,7 +273,10 @@ function page(t, tickers = ["QQQ"]) {
     ids["gift-date"].value = "2025-11-10";
     const rows = tickers.map((ticker) => {
         const fields = { ticker: element(ticker), qty: element("10"), currency: element("USD"), asset_type: element() };
-        const info = { ".manual-selection": element(), ".instrument-status": element(), ".instrument-retry": element() };
+        const info = {
+            ".manual-selection": element(), ".instrument-status": element(),
+            ".instrument-retry": element(), ".ticker-suggestions": element(),
+        };
         return { fields, querySelector(selector) { return selector.startsWith("[name=") ? fields[selector.match(/"(\w+)"/)[1]] : info[selector]; } };
     });
     const doc = { getElementById: (id) => ids[id], querySelectorAll: () => rows };
@@ -334,13 +373,14 @@ test("서버의 종목별 오류에 티커를 포함해 안내한다", async (t)
     await assert.rejects(calculateGift(p.formData), /QQQ: 종가 데이터/);
 });
 
-test("브라우저의 동일 전역 범위에서 두 스크립트를 순서대로 로드할 수 있다", () => {
+test("브라우저의 동일 전역 범위에서 입력 스크립트를 순서대로 로드할 수 있다", () => {
     const vm = require("node:vm");
     const fs = require("node:fs");
     const path = require("node:path");
     const context = vm.createContext({});
-    for (const name of ["instruments.js", "app.js"]) {
+    for (const name of ["instruments.js", "ticker-suggestions.js", "app.js"]) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, "..", name), "utf8"), context);
     }
     assert.equal(typeof context.GiftInstruments.createInstrumentController, "function");
+    assert.equal(typeof context.GiftTickerSuggestions.createTickerSuggestionController, "function");
 });
