@@ -168,7 +168,7 @@ def _draw_price_table(ps: PageState, stock: StockGiftResult) -> None:
     table.setStyle(style)
 
     ps.y = draw_longtable(c, table, x, ps.y, table_width)
-    ps.move(2 * mm)
+    ps.move(6 * mm)
 
 
 def _draw_info_table(ps: PageState, rows: list[tuple[str, str]], indent: float = 5 * mm) -> None:
@@ -304,7 +304,7 @@ def _draw_stock_section(
     ps.move(2 * mm)
 
     if stock.asset_type == "etf":
-        _draw_sub_heading(ps, "ETF 종가 평가 근거")
+        _draw_sub_heading(ps, f"{stock.ticker} ETF 종가 평가 근거")
         rows = [
             ("평가 방식", "증여일 전일 기준 최근 거래일 종가"),
             ("가격 적용일", stock.price_date.isoformat()),
@@ -320,11 +320,9 @@ def _draw_stock_section(
         _draw_info_table(ps, [("평균 산정 기간", period_str)])
         ps.move(1 * mm)
         _draw_price_table(ps, stock)
-        ps.move(1 * mm)
-        # 마지막 종가 행 뒤에서 평균·환율·계산식이 조각나지 않게 공간을 확보한다.
-        if ps.need_new_page(105 * mm):
-            ps.new_page()
-            _draw_sub_heading(ps, f"{stock.ticker} 평가 요약")
+        # 요약 제목·평균 종가·시세 단위 환산·환율·계산식을 함께 표시할 공간을 확보한다.
+        ps.ensure_space(110 * mm)
+        _draw_sub_heading(ps, f"{stock.ticker} 평가 요약")
         _draw_info_table(
             ps,
             [

@@ -8,7 +8,7 @@
 """
 
 import io
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -239,6 +239,24 @@ class TestGeneratePdfGiftCalculation:
         buf = io.BytesIO()
         generate_pdf_gift_calculation(result, buf)
         assert buf.tell() > 0
+
+    @pytest.mark.parametrize("row_count", [3, 82])
+    def test_every_stock_summary_has_its_ticker(self, row_count, recorded_pdf):
+        start = date(2024, 3, 4)
+        dates = [start + timedelta(days=offset) for offset in range(119)]
+        price_data = [
+            PriceDataPoint(date=day.isoformat(), close="200.00")
+            for day in dates if day.weekday() < 5
+        ][:row_count]
+        result = _make_result([
+            _make_stock_result(ticker=ticker, price_data=price_data)
+            for ticker in ("AAPL", "TSLA")
+        ])
+
+        generate_pdf_gift_calculation(result, io.BytesIO())
+
+        headings = [text for text in recorded_pdf[0].texts if text.endswith(" 평가 요약")]
+        assert headings == ["■ AAPL 평가 요약", "■ TSLA 평가 요약"]
 
     def test_many_price_rows_triggers_page_break(self):
         """데이터가 많으면 페이지 넘김이 발생해도 정상 생성된다."""

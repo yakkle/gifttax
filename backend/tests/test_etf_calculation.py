@@ -301,7 +301,7 @@ def test_etf_pdf_shows_precise_price_date_reason_and_source(market, recorded_pdf
     gift_calculation_pdf.generate_pdf_gift_calculation(result, output)
     text = "\n".join(recorded_pdf[0].texts)
     assert output.getvalue().startswith(b"%PDF-")
-    assert "ETF 종가 평가 근거" in text
+    assert "■ QQQ ETF 종가 평가 근거" in text
     assert "2025-11-07" in text
     assert "200.12345 USD" in text
     assert "2,601,605 원" in text
